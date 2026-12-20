@@ -12,6 +12,7 @@
 #include <winver.h>
 #include <atomic>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -586,48 +587,85 @@ static void BuildTrinketsJson(int inv_id, char* out_buf, size_t out_size) {
     snprintf(out_buf + pos, out_size - pos, "}}");
 }
 
-static void BuildChallengesJson(char* out_buf, size_t out_size) {
-    int pos = snprintf(out_buf, out_size, "{");
-    size_t cat_count = sizeof(CHALLENGE_CATEGORIES) / sizeof(CHALLENGE_CATEGORIES[0]);
-    size_t goal_count = sizeof(CHALLENGE_GOALS) / sizeof(CHALLENGE_GOALS[0]);
+// Unlike the generic native helpers, a missing return is NOT a zero challenge count.
+static bool ReadChallengeInt(UINT64 hash, uint32_t root, const uint32_t* goal, int& value) {
+    fn_nativeInit(hash);
+    fn_nativePush64(root);
+    if (goal) fn_nativePush64(*goal);
+    UINT64* result = fn_nativeCall();
+    if (!result) return false;
+    value = static_cast<int>(result[0]);
+    return true;
+}
 
-    for (size_t c = 0; c < cat_count && pos < (int)out_size - 256; ++c) {
+static bool AppendChallengeJson(char* out, size_t capacity, size_t& pos,
+                                const char* format, ...) {
+    if (pos >= capacity) return false;
+    va_list args;
+    va_start(args, format);
+    const int written = vsnprintf(out + pos, capacity - pos, format, args);
+    va_end(args);
+    if (written < 0 || static_cast<size_t>(written) >= capacity - pos) return false;
+    pos += static_cast<size_t>(written);
+    return true;
+}
+
+// STATS::CHAL_ACHIEVEMENT_* has not been established as a reader for Story Mode
+// challenge objectives. The Horseman I live repro returned a false zero. Do not
+// turn that result (or an inactive goal) into a count or completion flag.
+static bool TryBuildChallengesJson(char* out_buf, size_t out_size) {
+    size_t pos = 0;
+    const size_t cat_count = sizeof(CHALLENGE_CATEGORIES) / sizeof(CHALLENGE_CATEGORIES[0]);
+    const size_t goal_count = sizeof(CHALLENGE_GOALS) / sizeof(CHALLENGE_GOALS[0]);
+    if (!AppendChallengeJson(out_buf, out_size, pos, "{")) return false;
+
+    for (size_t c = 0; c < cat_count; ++c) {
         uint32_t chal_hash = joaat(CHALLENGE_CATEGORIES[c].root_id);
-        int completed = call_int_1(0x58CB53DB63F84DE9ULL, (UINT64)chal_hash); // STATS::CHAL_GET_NUM_RANKS_COMPLETED
-        int max_ranks = call_int_1(0x58CB53DB63F84DEAULL, (UINT64)chal_hash); // STATS::CHAL_GET_MAX_RANKS
-        if (max_ranks <= 0) max_ranks = 10;
-        if (completed < 0) completed = 0;
-        if (completed > max_ranks) completed = max_ranks;
-        int active_rank = (completed < max_ranks) ? (completed + 1) : 0;
+        int completed = -1, max_ranks = -1;
+        const bool completed_ok = ReadChallengeInt(0x58CB53DB63F84DE9ULL, chal_hash, nullptr, completed);
+        const bool max_ok = ReadChallengeInt(0x58CB53DB63F84DEAULL, chal_hash, nullptr, max_ranks);
+        // The catalog has exactly ten ranks per Story Mode category. Reject
+        // missing, out-of-range or inconsistent reads instead of clamping.
+        const bool rank_ok = completed_ok && max_ok && max_ranks == 10 &&
+                             completed >= 0 && completed <= max_ranks;
+        const char* comma = c == 0 ? "" : ",";
+        const char* key = CHALLENGE_CATEGORIES[c].key;
+        if (!rank_ok) {
+            if (!AppendChallengeJson(out_buf, out_size, pos,
+                    "%s\"%s\":{\"rank_state\":\"unavailable\",\"ranks_completed\":null,"
+                    "\"max_ranks\":null,\"active_rank\":null,\"goals\":[]}", comma, key)) return false;
+            continue;
+        }
+        const int active_rank = completed < max_ranks ? completed + 1 : 0;
+        if (!AppendChallengeJson(out_buf, out_size, pos,
+                "%s\"%s\":{\"rank_state\":\"observed\",\"ranks_completed\":%d,"
+                "\"max_ranks\":%d,\"active_rank\":%d,\"goals\":[",
+                comma, key, completed, max_ranks, active_rank)) return false;
 
-        pos += snprintf(out_buf + pos, out_size - pos,
-                        "%s\"%s\":{\"ranks_completed\":%d,\"max_ranks\":%d,\"active_rank\":%d,\"goals\":[",
-                        c == 0 ? "" : ",",
-                        CHALLENGE_CATEGORIES[c].key,
-                        completed, max_ranks, active_rank);
-
+        bool first = true;
         if (active_rank > 0) {
-            int first_g = 1;
-            for (size_t g = 0; g < goal_count && pos < (int)out_size - 160; ++g) {
-                if (CHALLENGE_GOALS[g].cat_idx == c && CHALLENGE_GOALS[g].rank == active_rank) {
-                    uint32_t goal_hash = joaat(CHALLENGE_GOALS[g].goal_id);
-                    int prog = call_int_2(0x808712E428F697B8ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_ACHIEVEMENT_GET_PROGRESS_INT
-                    int is_comp = call_int_2(0x77B97A827739D434ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_ACHIEVEMENT_IS_COMPLETE
-                    int is_act = call_int_2(0x04DAC3929796EB87ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_IS_GOAL_ACTIVE
-                    pos += snprintf(out_buf + pos, out_size - pos,
-                                    "%s{\"id\":\"%s\",\"progress\":%d,\"complete\":%s,\"active\":%s}",
-                                    first_g ? "" : ",",
-                                    CHALLENGE_GOALS[g].goal_id,
-                                    prog,
-                                    is_comp ? "true" : "false",
-                                    is_act ? "true" : "false");
-                    first_g = 0;
-                }
+            for (size_t g = 0; g < goal_count; ++g) {
+                if (CHALLENGE_GOALS[g].cat_idx != c || CHALLENGE_GOALS[g].rank != active_rank) continue;
+                uint32_t goal_hash = joaat(CHALLENGE_GOALS[g].goal_id);
+                int active = -1;
+                const bool active_ok = ReadChallengeInt(0x04DAC3929796EB87ULL, chal_hash, &goal_hash, active);
+                const char* active_json = !active_ok || (active != 0 && active != 1)
+                    ? "null" : (active == 1 ? "true" : "false");
+                if (!AppendChallengeJson(out_buf, out_size, pos,
+                    "%s{\"id\":\"%s\",\"progress_state\":\"unavailable\",\"progress\":null,"
+                    "\"complete\":null,\"active\":%s}",
+                    first ? "" : ",", CHALLENGE_GOALS[g].goal_id, active_json)) return false;
+                first = false;
             }
         }
-        pos += snprintf(out_buf + pos, out_size - pos, "]}");
+        if (!AppendChallengeJson(out_buf, out_size, pos, "]}")) return false;
     }
-    snprintf(out_buf + pos, out_size - pos, "}");
+    return AppendChallengeJson(out_buf, out_size, pos, "}");
+}
+
+static void BuildChallengesJson(char* out_buf, size_t out_size) {
+    if (!TryBuildChallengesJson(out_buf, out_size))
+        snprintf(out_buf, out_size, "{}"); // Never publish a truncated category/goal object.
 }
 
 static const char* LookupWeaponName(uint32_t hash) {
@@ -1118,7 +1156,7 @@ static void TickTelemetryOnce() {
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
             // Challenges, Camp Upgrades & Trinkets (refreshed every ~1s = 5 ticks)
-            static char challenges_json[4096] = "{}";
+            static char challenges_json[8192] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
             static int cached_inv_id = -1;
