@@ -18,10 +18,10 @@ def package(root: Path, asi: Path, out: Path) -> Path:
         if path.is_file() and (path.suffix == ".py" or path.name in ("requirements.txt", "locations.json")):
             files[f"mcp_server/{path.name}"] = path
     # Ship only reviewed, versioned static datasets, not arbitrary JSON/runtime files.
-    dataset = "mcp_server/data/satchels.v1.json"
-    if not (root / dataset).is_file():
-        raise ValueError(f"Missing release input: {dataset}")
-    files[dataset] = root / dataset
+    for dataset in ("mcp_server/data/satchels.v1.json", "mcp_server/data/horses.v1.json"):
+        if not (root / dataset).is_file():
+            raise ValueError(f"Missing release input: {dataset}")
+        files[dataset] = root / dataset
     for required in ("mcp_server/server.py", "mcp_server/requirements.txt"):
         if required not in files:
             raise ValueError(f"Missing release input: {required}")

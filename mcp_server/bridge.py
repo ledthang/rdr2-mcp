@@ -13,6 +13,7 @@ from typing import Dict, Any, Optional, Tuple
 from telemetry_http import fetch_status
 from telemetry_state import TelemetryReader
 from inventory_changes import InventoryChanges
+from horse_catalog import enrich_horse
 from snapshot_store import SnapshotRecorder
 
 from locations import nearest_locations
@@ -63,6 +64,7 @@ class RDR2Bridge:
 
     def _enrich_telemetry(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Decode zone hashes, weapon fallback hashes, and nearest landmark."""
+        enrich_horse(data.get("horse"))
         player = data.get("player")
         world = data.get("world")
         if isinstance(player, dict):
