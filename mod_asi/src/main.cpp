@@ -23,6 +23,8 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "nearby_animals.h"
+#include "game_build.h"
+#include "honor_stat.h"
 #include "story_mode.h"
 #include "horse_identity.h"
 #include "story_cache.h"
@@ -88,6 +90,7 @@ static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots
 static std::atomic<bool> g_diagnostics_enabled{false};
 static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
+static bool g_honor_stat_enabled = false;
 static bool g_camp_ledger_enabled = false;
 static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
@@ -975,6 +978,21 @@ static void ResolveGameFileVersion() {
     g_game_file_version_known = true;
 }
 
+static void ReadHonorStatJson(char* output, size_t capacity) {
+    const bool allow_build = game_build::matches_1_0_1491_50(
+        g_game_file_version_known ? g_game_file_version : nullptr);
+    const auto value = honor_stat::observe(g_honor_stat_enabled, allow_build, joaat("honor_current"),
+        [](const auto* stat_id, auto* value) {
+            fn_nativeInit(0x767FBC2AC802EF3EULL); // STAT_ID_GET_INT
+            fn_nativePush64(reinterpret_cast<UINT64>(stat_id));
+            fn_nativePush64(reinterpret_cast<UINT64>(value));
+            const auto* raw = fn_nativeCall();
+            return raw && checked_bool(static_cast<unsigned int>(raw[0])) == NativeBool::Yes;
+        });
+    if (value) snprintf(output, capacity, "%d", static_cast<int>(*value));
+    else snprintf(output, capacity, "null");
+}
+
 static void PublishDiagnosticSnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
@@ -1153,6 +1171,8 @@ static void TickTelemetryOnce() {
             int health_rank = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)playerPed, 0);   // GET_ATTRIBUTE_RANK
             int stamina_rank = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)playerPed, 1);
             int dead_eye_rank = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)playerPed, 2);
+            char honor_json[12];
+            ReadHonorStatJson(honor_json, sizeof(honor_json));
 
             int cash_cents = call_int_0(0x0C02DABFA3B98176ULL);                          // _MONEY_GET_CASH_BALANCE
             int bounty_cents = call_int_1(0x54310AAB97B92816ULL, (UINT64)playerId);      // LAW::GET_BOUNTY
@@ -1423,6 +1443,7 @@ static void TickTelemetryOnce() {
                 "    \"health_rank\": %d,\n"
                 "    \"stamina_rank\": %d,\n"
                 "    \"dead_eye_rank\": %d,\n"
+                "    \"honor_stat_raw\": %s,\n"
                 "    \"cash_cents\": %d,\n"
                 "    \"cash_dollars\": %.2f,\n"
                 "    \"bounty_raw\": %d,\n"
@@ -1476,7 +1497,7 @@ static void TickTelemetryOnce() {
                 heading,
                 health, max_health,
                 health_core, stamina_core, dead_eye_core,
-                health_rank, stamina_rank, dead_eye_rank,
+                health_rank, stamina_rank, dead_eye_rank, honor_json,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
                 cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
@@ -1615,7 +1636,10 @@ static void ScriptMain() {
     char camp_flag[2]{};
     g_camp_ledger_enabled = GetEnvironmentVariableA("RDR2_ENABLE_EXPERIMENTAL_CAMP", camp_flag,
         sizeof(camp_flag)) == 1 && camp_flag[0] == '1';
-    if (g_diagnostics_enabled || g_camp_ledger_enabled) ResolveGameFileVersion();
+    char honor_flag[2]{};
+    g_honor_stat_enabled = GetEnvironmentVariableA("RDR2_ENABLE_HONOR_STAT", honor_flag,
+        sizeof(honor_flag)) == 1 && honor_flag[0] == '1';
+    if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled) ResolveGameFileVersion();
     char nearby_flag[2]{};
     g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
         sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
