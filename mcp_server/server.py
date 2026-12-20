@@ -6,10 +6,11 @@ import hmac
 import json
 import os
 import re
+import sys
 from typing import Literal
 
 import uvicorn
-from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
@@ -111,7 +112,26 @@ def build_server(*, local: bool, port: int) -> FastMCP:
             """Poll the latest route request; dispatched does not confirm the map effect."""
             return waypoint_exchange(2, epoch=epoch, request_id=request_id)
 
-    # Capture is deliberately not registered until #9 can guarantee game-window-only output.
+    if sys.platform == "win32" and os.environ.get("RDR2_ENABLE_SCREENSHOTS") == "1":
+        @server.tool(structured_output=False)
+        def rdr2_screenshot(confirm: bool = False) -> Image | str:
+            """With player confirmation, return one screenshot of the foreground Story Mode game window."""
+            if confirm is not True:
+                return _text({"state": "confirmation_required"})
+            from local_tools import bridge
+            from window_capture import capture_png, story_producer
+            process = bridge.find_game_process()
+            if not process:
+                return _text({"state": "capture_unavailable"})
+            pid = process["pid"]
+            producer = story_producer(bridge.port, pid)
+            if producer is None:
+                return _text({"state": "story_mode_not_verified"})
+            png = capture_png(pid)
+            if png is not None and story_producer(bridge.port, pid) == producer:
+                return Image(data=png, format="png")
+            return _text({"state": "capture_unavailable",
+                          "hint": "Keep the game visible and in the foreground in Story Mode."})
     return server
 
 

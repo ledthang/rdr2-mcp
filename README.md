@@ -142,6 +142,17 @@ The supported ScriptHook callback publishes no game data unless the active-playe
 and inactive-network checks all succeed. Missing or ambiguous results deny telemetry.
 The legacy input and waypoint write paths remain disabled. This is not support for Red Dead Online.
 
+### Optional screenshots (Windows local stdio only)
+
+Set `RDR2_ENABLE_SCREENSHOTS=1` in the local MCP server environment and restart
+the client to expose `rdr2_screenshot`. Only call with `confirm=true` once the
+player agrees to send the image to the MCP client. The game must be visible, in
+the foreground, and providing authenticated Story Mode telemetry. The tool
+returns one bounded PNG as MCP image content; it never saves an image or falls
+back to reading the desktop. A minimized game, a timed-out capture, or a blank
+DirectX capture returns an unavailable result. Screenshots are not available
+through the offline HTTP/MCPHub endpoint.
+
 ### Experimental Story Mode GPS route (local stdio only)
 
 Off by default. Use only in Story Mode. Set `RDR2_ENABLE_WAYPOINTS=1` and a fresh

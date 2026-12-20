@@ -5,12 +5,9 @@ Connects to a running Red Dead Redemption 2 instance via:
 2. Windows process and window metadata (no telemetry fallback in MCP status)
 """
 
-import os
 import math
-import time
 import ctypes
 from typing import Dict, Any, Optional, Tuple
-from pathlib import Path
 
 from telemetry_http import fetch_status
 from telemetry_state import TelemetryReader
@@ -100,7 +97,6 @@ LANDMARKS: Dict[str, Dict[str, Any]] = {
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
-gdi32 = ctypes.windll.gdi32
 
 def _decode_zone_hash(hash_val: Any, mapping: Dict[int, str]) -> Optional[str]:
     """Decode a 32-bit unsigned RDR2 zone hash into a readable name."""
@@ -285,74 +281,3 @@ class RDR2Bridge:
         else:
             result["note"] = "No fresh, authenticated telemetry. Check the matching ASI build and bridge token."
         return result
-
-    def capture_screenshot(self, output_dir: Optional[str] = None) -> Dict[str, Any]:
-        """Capture the running RDR2 game screen to a local PNG file."""
-        hwnd = self.find_game_window()
-        if not hwnd:
-            return {"success": False, "error": "RDR2 game window not found."}
-
-        rect = self.get_window_rect(hwnd)
-        if not rect or rect[2] <= 0 or rect[3] <= 0:
-            return {"success": False, "error": "Invalid window dimensions."}
-
-        left, top, width, height = rect
-
-        if not output_dir:
-            output_dir = os.path.join(str(Path.home()), ".rdr2_mcp", "captures")
-        os.makedirs(output_dir, exist_ok=True)
-
-        filename = f"rdr2_capture_{int(time.time())}.png"
-        filepath = os.path.join(output_dir, filename)
-
-        # Ensure game window is restored and foreground
-        try:
-            if user32.IsIconic(hwnd):
-                user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-            user32.keybd_event(0, 0, 0, 0)
-            user32.SetForegroundWindow(hwnd)
-            time.sleep(0.4)
-        except Exception:
-            pass
-
-        # Attempt capture via PIL/Pillow if installed
-        try:
-            from PIL import ImageGrab
-            # Bounding box: left, top, right, bottom
-            bbox = (left, top, left + width, top + height)
-            img = ImageGrab.grab(bbox=bbox)
-            img.save(filepath, "PNG")
-            return {
-                "success": True,
-                "path": filepath,
-                "filename": filename,
-                "width": width,
-                "height": height,
-                "aspect_ratio": f"{width}:{height}"
-            }
-        except ImportError:
-            pass
-
-        # Fallback to PowerShell GDI capture
-        ps_cmd = f"""
-        Add-Type -AssemblyName System.Windows.Forms
-        Add-Type -AssemblyName System.Drawing
-        $bmp = New-Object System.Drawing.Bitmap {width}, {height}
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen({left}, {top}, 0, 0, (New-Object System.Drawing.Size({width}, {height})))
-        $bmp.Save('{filepath}', [System.Drawing.Imaging.ImageFormat]::Png)
-        $g.Dispose()
-        $bmp.Dispose()
-        """
-        import subprocess
-        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True)
-        if os.path.exists(filepath):
-            return {
-                "success": True,
-                "path": filepath,
-                "filename": filename,
-                "width": width,
-                "height": height
-            }
-
-        return {"success": False, "error": f"Capture failed: {res.stderr.decode('utf-8', errors='ignore')}"}
