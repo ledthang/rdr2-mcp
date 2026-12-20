@@ -14,7 +14,7 @@ MAX_BOOKMARKS = 256
 MAX_DOCUMENT = 4096
 LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]{0,63}")
 COLUMNS = ("id", "label", "x", "y", "z", "captured_at_unix_ms")
-DDL = ("CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, label TEXT NOT NULL, "
+DDL = ("CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL, "
        "x REAL NOT NULL, y REAL NOT NULL, z REAL NOT NULL, captured_at_unix_ms INTEGER NOT NULL)")
 
 
@@ -46,8 +46,9 @@ def _validate(conn):
     if (conn.execute("PRAGMA application_id").fetchone()[0] != APP_ID
             or conn.execute("PRAGMA user_version").fetchone()[0] != VERSION):
         raise ValueError("not a supported bookmark database")
-    objects = conn.execute("SELECT type, name, sql FROM sqlite_schema").fetchmany(2)
-    if objects != [("table", "bookmarks", DDL)]:
+    objects = conn.execute("SELECT type, name, sql FROM sqlite_schema ORDER BY name").fetchmany(3)
+    if objects != [("table", "bookmarks", DDL),
+                   ("table", "sqlite_sequence", "CREATE TABLE sqlite_sequence(name,seq)")]:
         raise ValueError("unexpected bookmark database schema")
 
 

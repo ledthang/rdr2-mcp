@@ -38,6 +38,8 @@ class BookmarkCliTests(unittest.TestCase):
         self.assertNotEqual(self.call("delete", "1").returncode, 0)
         self.assertTrue(json.loads(self.call("delete", "1", "--confirm").stdout)["deleted"])
         self.assertEqual(json.loads(self.call("list").stdout)["bookmarks"], [])
+        self.assertEqual(json.loads(self.call("add", self.record).stdout)["id"], 2)
+        self.assertFalse(json.loads(self.call("delete", "1", "--confirm").stdout)["deleted"])
 
     def test_foreign_database_preserved(self):
         with sqlite3.connect(self.db) as con:
