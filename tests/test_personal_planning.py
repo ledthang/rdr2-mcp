@@ -36,3 +36,20 @@ class PlanningTests(unittest.TestCase):
         self.assertFalse(data["saved"])
         self.assertFalse(data["gps_ready"])
         self.assertEqual(data["bookmark"]["coordinates"], {"x": 1, "y": 2, "z": 3})
+
+
+class PlanningRegistryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_private_http_never_exposes_planning_or_bookmarks(self):
+        import os
+        from server import build_server
+        async def names(**kwargs):
+            return {tool.name for tool in await build_server(port=8765, **kwargs).list_tools()}
+        with patch.dict(os.environ, {"RDR2_ENABLE_BOOKMARKS": "0"}):
+            local = await names(local=True)
+            self.assertIn("rdr2_plan_activity", local)
+            self.assertNotIn("rdr2_create_bookmark", local)
+        with patch.dict(os.environ, {"RDR2_ENABLE_BOOKMARKS": "1"}):
+            self.assertIn("rdr2_create_bookmark", await names(local=True))
+            for live in (False, True):
+                self.assertFalse({"rdr2_plan_activity", "rdr2_create_bookmark"}
+                                 & await names(local=False, live_http=live))
