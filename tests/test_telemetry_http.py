@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from mcp_server.telemetry_http import fetch_status
+from mcp_server.telemetry_http import MAX_RESPONSE_BYTES, fetch_status
 
 
 class TelemetryHttpTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class TelemetryHttpTests(unittest.TestCase):
         self.connection.assert_not_called()
 
     def test_redirect_denial_and_oversize_are_not_consumed(self):
-        for status, length in [(302, "2"), (403, "2"), (200, "16385")]:
+        for status, length in [(302, "2"), (403, "2"), (200, str(MAX_RESPONSE_BYTES + 1))]:
             with self.subTest(status=status, length=length):
                 self.response.status = status
                 self.response.getheader.side_effect = {

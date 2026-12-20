@@ -5,7 +5,11 @@ import json
 import os
 import re
 
-MAX_RESPONSE_BYTES = 16384
+MAX_RESPONSE_BYTES = 17408
+
+
+def _invalid_number(value):
+    raise ValueError(f"Non-finite JSON number: {value}")
 
 
 def fetch_status(port: int) -> dict | None:
@@ -27,7 +31,7 @@ def fetch_status(port: int) -> dict | None:
             raw = response.read(length)
             if len(raw) != length:
                 return None
-            data = json.loads(raw)
+            data = json.loads(raw, parse_constant=_invalid_number)
             return data if isinstance(data, dict) else None
     except (OSError, ValueError, http.client.HTTPException):
         return None

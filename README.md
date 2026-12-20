@@ -25,7 +25,7 @@
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
-  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. The existing local telemetry fallback is tracked separately for removal. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
+  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. Legacy implementation removal is tracked separately. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
   2. **Non-Invasive Process Bridge (Fallback):** Automatically falls back to Windows Toolhelp process/window inspection and GDI/Win32 screen capture when the `.asi` bridge is not present.
 
 ---
@@ -129,7 +129,14 @@ Use a fresh random 32-byte secret encoded as 64 lowercase hex characters. Restar
 launcher, game and MCP client after updating the environment. Avoid putting the token
 in checked-in client configuration or pasting it into chat. Without a valid token the
 native HTTP listener does not start. Keep this endpoint on loopback; do not proxy it to
-a LAN or the internet. This change does not remove the old local telemetry fallback.
+a LAN or the internet.
+
+Use the matching ASI and Python server together. The native status payload includes
+schema version, producer instance, sample sequence and capture time. `rdr2_status`
+reports `telemetry_health.state` as `starting`, `connected`, `stale`, `disconnected`,
+`invalid` or `incompatible`. Stale or disconnected data is never returned as live.
+Polling is demand-driven and limited to one request every 250 ms per MCP server.
+A fresh sample after a disconnect or producer restart is marked as reconnected.
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
 `mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves `ScriptHookRDR2.dll` exports dynamically at runtime via `GetProcAddress`.

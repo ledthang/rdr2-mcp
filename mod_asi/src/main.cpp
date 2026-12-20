@@ -639,6 +639,20 @@ static bool SendAll(SOCKET client, const char* data, int count) {
     return true;
 }
 
+// Accessed only while holding g_cs with the payload.
+static unsigned long long g_snapshot_sequence = 0;
+static unsigned long long g_snapshot_unix_ms = 0;
+static unsigned long long g_snapshot_generation = 0;
+
+static unsigned long long CaptureFileTime() {
+    FILETIME time;
+    GetSystemTimeAsFileTime(&time);
+    ULARGE_INTEGER value;
+    value.LowPart = time.dwLowDateTime;
+    value.HighPart = time.dwHighDateTime;
+    return value.QuadPart;
+}
+
 static void ServeTelemetry(SOCKET client, std::string_view host, std::string_view token) {
     char request[bridge_http::max_request] = {};
     size_t used = 0;
@@ -659,13 +673,17 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
             break;
         }
     }
-    char body[sizeof(g_json_buf)];
+    char body[sizeof(g_json_buf) + 1024];
     const char* reason = nullptr;
     switch (status) {
     case 200:
         reason = "OK";
         EnterCriticalSection(&g_cs);
-        snprintf(body, sizeof(body), "%s", g_json_buf);
+        snprintf(body, sizeof(body),
+            "{\"schema_version\":1,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+            "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
+            static_cast<unsigned long>(GetCurrentProcessId()), g_snapshot_generation,
+            g_snapshot_sequence, g_snapshot_unix_ms, g_snapshot_sequence ? g_json_buf : "null");
         LeaveCriticalSection(&g_cs);
         break;
     case 403: reason = "Forbidden"; break;
@@ -1043,6 +1061,10 @@ static void TickTelemetryOnce() {
 
     EnterCriticalSection(&g_cs);
     snprintf(g_json_buf, sizeof(g_json_buf), "%s", local_buf);
+    const auto stamp = CaptureFileTime();
+    if (!g_snapshot_sequence) g_snapshot_generation = stamp;
+    g_snapshot_unix_ms = (stamp - 116444736000000000ULL) / 10000;
+    ++g_snapshot_sequence;
     LeaveCriticalSection(&g_cs);
 
     InterlockedExchange(&g_inTick, 0);
