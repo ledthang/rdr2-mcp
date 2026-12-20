@@ -11,6 +11,8 @@ import sys
 import threading
 from typing import Literal
 
+from pydantic import StrictInt
+
 import uvicorn
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
@@ -47,6 +49,16 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
 
     if not local and not live_http:
         return server
+
+    @server.tool(structured_output=False)
+    def rdr2_plan_satchel_materials(
+        satchel: Literal["tonics", "ingredients", "kit", "provisions", "materials", "valuables"],
+        chapter: StrictInt,
+        confirmed_counts: dict[str, StrictInt] | None = None,
+    ) -> str:
+        """Compare a regular Pearson satchel recipe with counts verified by the player."""
+        from satchel_plan import plan
+        return _text(plan(satchel, chapter, confirmed_counts))
 
     call_lock = threading.Lock()
     diagnostics_registered = not local and live_http and http_diagnostics
