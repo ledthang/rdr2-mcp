@@ -48,7 +48,7 @@
 |  - Read-only HTTP snapshots and process status                                    |
 |  - Live Trackers (Challenges, Camp Upgrades, Trinkets & Talismans)                |
 |  - Offline RDR2 Encyclopedia (Hunting, Satchels, Trinkets, Camp Upgrades)         |
-|  - Standard Model Context Protocol (MCP 2024-11-05 Stdio Transport)               |
+|  - FastMCP local stdio transport                                        |
 +-----------------------------------------------------------------------------------+
                                          ▲
                                          │ JSON-RPC (stdio)
@@ -81,9 +81,9 @@
 Using **Google Antigravity**, **Claude Code**, **Cursor**, or another agentic IDE? Paste this prompt and let your AI set everything up automatically:
 
 ```text
-Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my Windows PC for Red Dead Redemption 2 (Story Mode only):
+Install and configure rdr2-mcp from https://github.com/ledthang/rdr2-mcp on my Windows PC for Red Dead Redemption 2 (Story Mode only):
 
-1. Clone https://github.com/wvzuilen/rdr2-mcp.git into a clean local folder and install Python dependencies (`py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt`).
+1. Clone https://github.com/ledthang/rdr2-mcp.git into a clean local folder and install Python dependencies (`py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt`).
 2. Locate my Red Dead Redemption 2 installation directory and verify whether `ScriptHookRDR2.dll` and an ASI loader (`dinput8.dll`) are present (if missing, tell me where to download ScriptHookRDR2 from dev-c.com).
 3. Build `mod_asi/src/main.cpp` into `RDR2_MCP_Bridge.asi` using either CMake + MSVC or a portable Zig C++ compiler (`zig c++ -target x86_64-windows-gnu -shared -O2 -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -o mod_asi/build/RDR2_MCP_Bridge.asi mod_asi/src/main.cpp -lws2_32 -luser32 -lbcrypt`), and copy `RDR2_MCP_Bridge.asi` into my RDR2 game root directory.
 4. Add the `rdr2` MCP server entry pointing to my local `mcp_server/server.py` in my MCP client configuration file.
@@ -93,6 +93,8 @@ Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my W
 ---
 
 ## 🚀 Manual Quick Start
+
+See the [operator runbook](docs/RUNBOOK.md) for packaged installation, secrets, MCPHub, acceptance checks, and rollback.
 
 ### 1. Requirements
 * Windows 10 / 11 (64-bit)
@@ -105,7 +107,7 @@ Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my W
 ### 2. Installation
 Clone the repository and install Python dependencies:
 ```bash
-git clone https://github.com/wvzuilen/rdr2-mcp.git
+git clone https://github.com/ledthang/rdr2-mcp.git
 cd rdr2-mcp
 py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt
 ```
@@ -119,8 +121,7 @@ Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client
 to send it as a bearer header. Use a different secret from `RDR2_BRIDGE_TOKEN`.
-Do not forward this pilot to other machines. MCPHub and live Story Mode acceptance
-remain separate checks.
+Do not forward this pilot to other machines. The [MCPHub runbook](docs/RUNBOOK.md#optional-local-mcphub-14-pilot) records the offline integration test and its limits.
 
 ### Local telemetry authentication
 
@@ -140,7 +141,7 @@ Polling is demand-driven and limited to one request every 250 ms per MCP server.
 A fresh sample after a disconnect or producer restart is marked as reconnected.
 The supported ScriptHook callback publishes no game data unless the active-player
 and inactive-network checks all succeed. Missing or ambiguous results deny telemetry.
-The legacy input and waypoint write paths remain disabled. This is not support for Red Dead Online.
+The legacy input and direct-write waypoint tools are not exposed. The opt-in Story Mode GPS route below is a separate local queue. Red Dead Online is not supported.
 
 ### Experimental Story Mode GPS route (local stdio only)
 
@@ -185,8 +186,6 @@ cmake --build mod_asi/build --config Release
 
 Copy the resulting `RDR2_MCP_Bridge.asi` into your Red Dead Redemption 2 root directory alongside `ScriptHookRDR2.dll` and your ASI loader (`dinput8.dll`).
 
-> [!NOTE]
-
 ### 4. Adding to Antigravity / Claude Desktop / MCP Clients
 
 Add the following to your MCP client configuration (see [client_config/](client_config/) for templates, e.g. `~/.gemini/config/mcp_config.json` or `claude_desktop_config.json`):
@@ -216,7 +215,6 @@ Once connected while playing RDR2 Story Mode, you can ask your AI co-pilot thing
 * *"Check my Master Hunter challenge progress and guide me to the closest bear spawn."*
 * *"Which Camp Ledger upgrades am I still missing and how much will they cost?"*
 * *"Check my Trinkets & Talismans — do I already have the rare jewelry needed to craft any Talismans at the Fence?"*
-* *"Take a screenshot and tell me which direction the Post Office is from where Arthur is standing."*
 
 ---
 
