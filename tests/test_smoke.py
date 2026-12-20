@@ -2,9 +2,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
+
+import anyio
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 import unittest
 from zipfile import ZipFile
 
@@ -15,33 +18,26 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class SmokeTests(unittest.TestCase):
-    @unittest.skipUnless(sys.platform == "win32", "bridge requires Windows")
     def test_stdio_handshake_and_offline_tool(self):
         server = Path(os.environ.get("RDR2_SMOKE_ROOT", ROOT)) / "mcp_server" / "server.py"
-        messages = [
-            {"id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2024-11-05", "capabilities": {},
-                "clientInfo": {"name": "rdr2-ci", "version": "1"},
-            }},
-            {"method": "notifications/initialized"},
-            {"id": 2, "method": "tools/list"},
-            {"id": 3, "method": "tools/call", "params": {
-                "name": "rdr2_encyclopedia", "arguments": {"category": "satchels"},
-            }},
-        ]
-        result = subprocess.run(
-            [sys.executable, str(server)], timeout=15,
-            input="".join(json.dumps({"jsonrpc": "2.0", **m}) + "\n" for m in messages),
-            text=True, encoding="utf-8", capture_output=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        replies = [json.loads(line) for line in result.stdout.splitlines()]
-        self.assertEqual([reply["id"] for reply in replies], [1, 2, 3])
-        self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "rdr2-mcp")
-        self.assertIn("rdr2_encyclopedia", {t["name"] for t in replies[1]["result"]["tools"]})
-        response = replies[2]["result"]["content"][0]
-        self.assertEqual(response["type"], "text")
-        self.assertTrue(json.loads(response["text"])["satchels"])
+
+        async def run():
+            params = StdioServerParameters(command=sys.executable, args=[str(server)])
+            with anyio.fail_after(15):
+                async with stdio_client(params) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        hello = await session.initialize()
+                        self.assertEqual(hello.serverInfo.name, "rdr2-mcp")
+                        listing = await session.list_tools()
+                        tools = {tool.name: tool for tool in listing.tools}
+                        self.assertIn("rdr2_player_state", tools)
+                        self.assertNotIn("rdr2_send_input", tools)
+                        self.assertNotIn("rdr2_set_waypoint", tools)
+                        result = await session.call_tool("rdr2_encyclopedia", {"category": "satchels"})
+                        self.assertFalse(result.isError)
+                        self.assertTrue(json.loads(result.content[0].text)["satchels"])
+
+        anyio.run(run)
 
     def test_archive_ignores_mtime_and_private_files(self):
         with tempfile.TemporaryDirectory() as d:

@@ -23,7 +23,6 @@
 * **📿 Live Trinkets & Talismans Tracker (`rdr2_trinkets`):** Tracks all **25 Story Mode Trinkets & Talismans**, active passive bonuses, missing items with sources, and **9 rare Talisman crafting ingredients** (Silver Chain Bracelet, Quartz Chunk, Abalone Shell Fragment, Cobalt Petrified Wood, etc.) currently in Arthur's satchel.
 * **🐴 Horse Tracking (`rdr2_horse_state`):** Monitor your active horse's spawn & mounted status, model hash, distance to Arthur, health/stamina cores & values, and bonding rank.
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
-* **🎮 In-Game Input & Live Screen Capture (`rdr2_send_input`, `rdr2_capture_screen`):** Send Win32 input actions (`whistle`, `calm`, `brush`, `dead_eye`, `map`, `journal`, `satchel`, etc.) and capture live PNG screenshots of the game window for visual analysis.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
   1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. The existing local telemetry fallback is tracked separately for removal. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
@@ -73,8 +72,6 @@
 | `rdr2_challenges` | Retrieves live Story Mode challenge progress across all 9 categories (`bandit`, `explorer`, `gambler`, `herbalist`, `horseman`, `master_hunter`, `sharpshooter`, `survivalist`, `weapons_expert`). |
 | `rdr2_camp_upgrades` | Retrieves live Camp Ledger upgrade status (Lodging / Fast Travel Map, Provisions, Medicine, Munitions, Leather Working Tools, Horse Station, Chicken Coop, Boat) and remaining cost. |
 | `rdr2_trinkets` | Retrieves live status of all 25 Trinkets & Talismans (`all`, `owned`, `missing`, `talismans`, `trinkets`), active passive bonuses, and rare Talisman ingredients in Arthur's satchel. |
-| `rdr2_capture_screen` | Captures a live PNG screenshot of the running RDR2 window (saved to `~/.rdr2_mcp/captures` by default). |
-| `rdr2_send_input` | Sends an in-game key action (`whistle`, `calm`, `brush`, `dead_eye`, `map`, `journal`, `satchel`, etc.) via Win32 window messages. |
 | `rdr2_encyclopedia` | Queries the offline database for `satchels`, `animals` (legendary), `camp` (upgrades), or `hunting` (weapon tiers). |
 
 ---
@@ -112,6 +109,18 @@ git clone https://github.com/wvzuilen/rdr2-mcp.git
 cd rdr2-mcp
 py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt
 ```
+
+### MCP transports
+
+The default entry point is FastMCP over stdio for local use. The authenticated HTTP
+pilot serves only the offline encyclopedia; it does not import the Windows
+game bridge and exposes no game telemetry, captures, input or waypoint writes.
+Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http`.
+The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
+random 32-byte secret encoded as 64 lowercase hex characters and configure the client
+to send it as a bearer header. Use a different secret from `RDR2_BRIDGE_TOKEN`.
+Do not forward this pilot to other machines. MCPHub and live Story Mode acceptance
+remain separate checks.
 
 ### Local telemetry authentication
 

@@ -1,0 +1,114 @@
+"""Windows-only local tool implementations; never imported by HTTP mode."""
+
+import logging
+from typing import Dict, Any
+
+from bridge import RDR2Bridge
+from camp_upgrades import format_camp_upgrades, CAMP_UPGRADE_CATALOG
+from challenges import format_challenges, CHALLENGE_CATALOG
+from trinkets import format_trinkets, TRINKETS_CATALOG
+
+logger = logging.getLogger("rdr2-mcp")
+bridge = RDR2Bridge()
+
+
+def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
+    """Execute tool and return structured content."""
+    logger.info("Local tool call: %s", name)
+
+    if name == "rdr2_status":
+        return bridge.get_full_status()
+
+    elif name in ("rdr2_player_state", "rdr2_horse_state", "rdr2_world_info"):
+        status = bridge.get_full_status()
+        if not status.get("running"):
+            return status
+
+        telemetry = status.get("telemetry")
+        section_map = {
+            "rdr2_player_state": "player",
+            "rdr2_horse_state": "horse",
+            "rdr2_world_info": "world",
+        }
+        section = section_map[name]
+        if telemetry and section in telemetry:
+            data = telemetry[section]
+            if name == "rdr2_player_state" and isinstance(data, dict):
+                nearest = telemetry.get("world", {}).get("nearest_landmark")
+                if nearest:
+                    return {**data, "nearest_landmark": nearest}
+            return data
+        if telemetry:
+            return telemetry
+
+        return {
+            "status": "Game is running",
+            "mode": status["bridge_mode"],
+            "process_id": status["process"]["pid"],
+            "window": status.get("window", {}),
+            "note": "Native telemetry bridge not active. For full live stats, ensure RDR2_MCP_Bridge.asi is in your game root."
+        }
+
+    elif name == "rdr2_challenges":
+        category = arguments.get("category", "all")
+        status = bridge.get_full_status()
+        if not status.get("running"):
+            return status
+
+        telemetry = status.get("telemetry")
+        if isinstance(telemetry, dict) and isinstance(telemetry.get("challenges"), dict):
+            return format_challenges(telemetry["challenges"], category)
+
+        return {
+            "status": "Game is running",
+            "mode": status.get("bridge_mode"),
+            "challenges_available": False,
+            "note": (
+                "Live challenge telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
+                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
+            ),
+            "known_categories": list(CHALLENGE_CATALOG.keys()),
+        }
+
+    elif name == "rdr2_camp_upgrades":
+        status = bridge.get_full_status()
+        if not status.get("running"):
+            return status
+
+        telemetry = status.get("telemetry")
+        if isinstance(telemetry, dict) and isinstance(telemetry.get("camp_upgrades"), dict):
+            return format_camp_upgrades(telemetry["camp_upgrades"])
+
+        return {
+            "status": "Game is running",
+            "mode": status.get("bridge_mode"),
+            "camp_upgrades_available": False,
+            "note": (
+                "Live camp upgrade telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
+                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
+            ),
+            "known_upgrades": list(CAMP_UPGRADE_CATALOG.keys()),
+        }
+
+    elif name == "rdr2_trinkets":
+        filter_mode = arguments.get("filter", "all")
+        status = bridge.get_full_status()
+        if not status.get("running"):
+            return status
+
+        telemetry = status.get("telemetry")
+        if isinstance(telemetry, dict) and isinstance(telemetry.get("trinkets"), dict):
+            return format_trinkets(telemetry["trinkets"], filter_mode)
+
+        return {
+            "status": "Game is running",
+            "mode": status.get("bridge_mode"),
+            "trinkets_available": False,
+            "note": (
+                "Live trinkets & talismans telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
+                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
+            ),
+            "total_catalog_items": len(TRINKETS_CATALOG),
+        }
+
+    raise ValueError(f"Unknown tool: {name}")
