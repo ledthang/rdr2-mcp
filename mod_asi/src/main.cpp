@@ -291,7 +291,8 @@ static const InventoryQuery INVENTORY_TABLE[] = {
     {"horse_reviver", "CONSUMABLE_HORSE_REVIVER"},
     {"oregano", "CONSUMABLE_HERB_OREGANO"},
     {"creeping_thyme", "CONSUMABLE_HERB_CREEPING_THYME"},
-    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"}
+    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"},
+    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"}
 };
 
 struct ChallengeCategory {
@@ -1142,16 +1143,27 @@ static void TickTelemetryOnce() {
             snprintf(arrows_json + apos, sizeof(arrows_json) - apos, "}");
 
             // Inventory / Satchel items & Trinkets
-            int inv_id = call_int_1(0x13D234A2A3F66E63ULL, (UINT64)playerPed);
-            // No guessed player inventory ID: unavailable instead of a false zero count.
-
+            fn_nativeInit(0x13D234A2A3F66E63ULL);
+            fn_nativePush64(static_cast<UINT64>(playerPed));
+            const auto* inventory_result = fn_nativeCall();
+            const int raw_inv_id = inventory_result ? static_cast<int>(inventory_result[0]) : -1;
+            const int inv_id = raw_inv_id > 0 ? raw_inv_id : -1;
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
+            bool first_item = true;
             size_t inv_count = sizeof(INVENTORY_TABLE) / sizeof(INVENTORY_TABLE[0]);
             for (size_t i = 0; inv_id > 0 && i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
-                int qty = call_int_3(0xE787F05DFC977BDEULL, (UINT64)inv_id, (UINT64)joaat(INVENTORY_TABLE[i].item_id), 0);
+                fn_nativeInit(0xE787F05DFC977BDEULL);
+                fn_nativePush64(static_cast<UINT64>(inv_id));
+                fn_nativePush64(joaat(INVENTORY_TABLE[i].item_id));
+                fn_nativePush64(0);
+                const auto* count_result = fn_nativeCall();
+                if (!count_result) continue;
+                const int qty = static_cast<int>(count_result[0]);
+                if (qty < 0) continue;
                 ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
-                                 "%s\"%s\":%d", i == 0 ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                                 "%s\"%s\":%d", first_item ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                first_item = false;
             }
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
