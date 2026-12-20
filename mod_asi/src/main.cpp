@@ -1107,6 +1107,7 @@ static void TickTelemetryOnce() {
             const bool weapon_observed =
                 call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
             char degradation_json[32] = "null";
+            char barrels_json[64] = "null";
             if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
                 // Read the object from the same attachment point as the observed weapon.
                 const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
@@ -1118,6 +1119,30 @@ static void TickTelemetryOnce() {
                         const float value = unpack_float(raw[0]);
                         if (value >= 0.0f && value <= 1.0f)
                             snprintf(degradation_json, sizeof(degradation_json), "%.4f", (double)value);
+                    }
+                    // Narrow model-specific catalog; other weapons stay unknown.
+                    const char* barrel_short = nullptr;
+                    const char* barrel_long = nullptr;
+                    if (cur_weapon_hash == joaat("WEAPON_REVOLVER_CATTLEMAN")) {
+                        barrel_short = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_LONG";
+                    } else if (cur_weapon_hash == joaat("WEAPON_REVOLVER_SCHOFIELD")) {
+                        barrel_short = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_LONG";
+                    }
+                    if (barrel_short && barrel_long) {
+                        auto observe_barrel = [object](const char* component) {
+                            fn_nativeInit(0x76A18844E743BF91ULL); // HAS_WEAPON_GOT_WEAPON_COMPONENT
+                            fn_nativePush64((UINT64)object);
+                            fn_nativePush64((UINT64)joaat(component));
+                            const UINT64* raw = fn_nativeCall();
+                            if (!raw || (uint32_t)raw[0] > 1) return "null";
+                            return (uint32_t)raw[0] ? "true" : "false";
+                        };
+                        const char* short_value = observe_barrel(barrel_short);
+                        const char* long_value = observe_barrel(barrel_long);
+                        snprintf(barrels_json, sizeof(barrels_json),
+                                 "{\"short\":%s,\"long\":%s}", short_value, long_value);
                     }
                 }
             }
@@ -1244,6 +1269,7 @@ static void TickTelemetryOnce() {
                 "    \"active_weapon\": \"%s\",\n"
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
                 "    \"active_weapon_degradation\": %s,\n"
+                "    \"active_weapon_barrels\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
                 "    \"ammo_pools\": %s,\n"
@@ -1283,7 +1309,7 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash, degradation_json,
+                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
                 inv_id,
                 weapons_json, ammo_pools_json,
                 arrows_json,
