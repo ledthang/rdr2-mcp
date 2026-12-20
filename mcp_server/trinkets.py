@@ -209,6 +209,11 @@ def format_trinkets(
     owned_map = raw_trinkets.get("owned", {}) if isinstance(raw_trinkets, dict) else {}
     ing_map = raw_trinkets.get("ingredients", {}) if isinstance(raw_trinkets, dict) else {}
 
+    if (not isinstance(owned_map, dict) or not isinstance(ing_map, dict)
+            or any(type(owned_map.get(k)) is not int or owned_map[k] < 0 for k in TRINKETS_CATALOG)
+            or any(type(ing_map.get(k)) is not int or ing_map[k] < 0 for k in INGREDIENT_LABELS)):
+        return {"trinkets_available": False, "note": "Incomplete or invalid catalog counts."}
+
     mode = (filter_mode or "all").lower().strip()
 
     total_owned = 0

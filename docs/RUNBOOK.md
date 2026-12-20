@@ -69,8 +69,9 @@ with it installed. The offline encyclopedia needs no game or ASI.
 
 ## Optional local MCPHub 1.4 pilot
 
-The smoke-tested MCPHub 1.4.0 integration is **offline only**, on the same
-host and network namespace as the FastMCP process. Keep both listeners
+The previously smoke-tested MCPHub 1.4.0 integration is **offline only**, on the same
+host and network namespace as the FastMCP process. Live HTTP is an additional opt-in;
+its real-game acceptance is pending. Keep both listeners
 private. If MCPHub is in a container on a different network namespace, its
 loopback does not reach the host. Do not solve that by binding the native
 bridge or this pilot to all interfaces. Use a same-namespace test instead.
@@ -97,6 +98,40 @@ an authorized hub caller can initialize, list **only** `rdr2_encyclopedia`,
 and call it with `{"category":"satchels"}`. Check that a caller without the
 hub credential is refused and that no telemetry, capture, input or GPS tools
 are listed. This is not approval for a LAN, internet or production deployment.
+
+## Live HTTP and optional screenshots
+
+On the Windows gaming PC, with the matching ASI and bridge token configured,
+start the same command above with `--live-http`. Keep the three bridge, HTTP and
+(optional) GPS credentials distinct. For screenshots, set
+`$env:RDR2_ENABLE_SCREENSHOTS = "1"` and add `--http-screenshots`.
+The server and ASI remain loopback-only; GPS is never exposed over HTTP.
+
+For a remote private MCPHub, use a separately authenticated private tunnel
+that terminates in the hub's network namespace (e.g. SSH remote forwarding
+to loopback). Preserve the upstream Host as `127.0.0.1:8765`; the server
+rejects unexpected hosts. Never publish the native bridge, GPS control port,
+or Python endpoint directly to the internet. Configure distinct hub inbound
+credentials and limit access to the intended upstream. Container namespaces
+require explicit tunnel placement; no firewall opening is required.
+
+## Real-game acceptance checklist (not covered by CI)
+
+- Start/exit the game twice; verify listener cleanup and a new producer ID.
+  Verify menu/loading states deny live data; do not launch Online.
+- Compare health/core/rank, horse, weapon ammo, money, and challenge values
+  with the UI. Record game build, save/chapter, expected value and actual value.
+  Native reference: https://github.com/alloc8or/rdr3-nativedb-data .
+- Compare tracked item counts before/after buying, consuming and looting;
+  verify missing inventory ID is unavailable and a reconnect resets the baseline.
+- Check mission flag before/during/after a mission. No title/objective is claimed.
+- For experimental camp offsets, compare every ledger tier before and after
+  purchasing an upgrade; keep disabled unless validated on the current build.
+- Enable GPS locally and verify the route on the map; check expiry and old epoch
+  rejection. Enable screenshots separately and confirm the visible game renders;
+  test minimized/background and unavailable capture without exposing the desktop.
+- Verify live MCPHub initialization, read-only tool list, bearer rejection,
+  screenshot opt-in and absence of GPS/input. No real-game result is assumed.
 
 ## Roll back
 

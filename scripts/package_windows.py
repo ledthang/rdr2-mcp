@@ -12,7 +12,7 @@ ARCHIVE = "rdr2-mcp-windows-x64.zip"
 def package(root: Path, asi: Path, out: Path) -> Path:
     if asi.name != "RDR2_MCP_Bridge.asi":
         raise ValueError("Expected RDR2_MCP_Bridge.asi")
-    files = {asi.name: asi, **{name: root / name for name in ("README.md", "LICENSE")}}
+    files = {asi.name: asi, **{name: root / name for name in ("README.md", "LICENSE", "docs/RUNBOOK.md")}}
     server = root / "mcp_server"
     for path in server.iterdir():
         if path.is_file() and (path.suffix == ".py" or path.name == "requirements.txt"):

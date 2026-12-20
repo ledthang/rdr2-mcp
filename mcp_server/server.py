@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FastMCP entry point for local RDR2 tools and isolated offline HTTP tools."""
+"""FastMCP entry point for local RDR2 tools and authenticated HTTP tools."""
 
 import argparse
 import hmac
@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+import threading
 from typing import Literal
 
 import uvicorn
@@ -14,7 +15,6 @@ from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse
 
-from encyclopedia import query_encyclopedia
 
 Category = Literal["satchels", "animals", "camp", "hunting"]
 Challenge = Literal["all", "bandit", "explorer", "gambler", "herbalist", "horseman",
@@ -26,7 +26,7 @@ def _text(result: dict) -> str:
     return json.dumps(result, indent=2)
 
 
-def build_server(*, local: bool, port: int, live_http: bool = False) -> FastMCP:
+def build_server(*, local: bool, port: int, live_http: bool = False, http_screenshots: bool = False) -> FastMCP:
     server = FastMCP(
         "rdr2-mcp", host="127.0.0.1", port=port, streamable_http_path="/mcp",
         stateless_http=True, json_response=True, max_request_body_size=16384,
@@ -37,17 +37,21 @@ def build_server(*, local: bool, port: int, live_http: bool = False) -> FastMCP:
     )
 
     @server.tool(structured_output=False)
-    def rdr2_encyclopedia(category: Category, query: str = "") -> str:
+    def rdr2_encyclopedia(category: Category, query: str = "", chapter: int | None = None, allow_spoilers: bool = False) -> str:
         """Search the offline satchels, animals, camp or hunting reference."""
-        return _text(query_encyclopedia(category, query))
+        from spoiler_policy import encyclopedia_lookup
+        return _text(encyclopedia_lookup(category, query, chapter, allow_spoilers))
 
     if not local and not live_http:
         return server
 
+    call_lock = threading.Lock()
+
     def call(name: str, **arguments) -> str:
         # Defer importing Win32 handlers until a local client needs them.
         from local_tools import handle_tool_call
-        return _text(handle_tool_call(name, arguments))
+        with call_lock:
+            return _text(handle_tool_call(name, arguments))
 
     @server.tool(structured_output=False)
     def rdr2_status() -> str:
@@ -80,13 +84,30 @@ def build_server(*, local: bool, port: int, live_http: bool = False) -> FastMCP:
         return call("rdr2_camp_upgrades")
 
     @server.tool(structured_output=False)
-    def rdr2_trinkets(filter: Trinket = "all") -> str:
+    def rdr2_trinkets(filter: Trinket = "all", chapter: int | None = None, allow_spoilers: bool = False) -> str:
         """Get trinket and talisman ownership and ingredients."""
-        return call("rdr2_trinkets", filter=filter)
+        return call("rdr2_trinkets", filter=filter, chapter=chapter, allow_spoilers=allow_spoilers)
 
-    if not local:
-        return server
+    @server.tool(structured_output=False)
+    def rdr2_inventory_changes() -> str:
+        """Return observed net count changes, not confirmed pickups, for the tracked satchel catalog."""
+        return call("rdr2_inventory_changes")
 
+    @server.tool(structured_output=False)
+    def rdr2_mission_state() -> str:
+        """Return the advisory mission flag; title and objective are unavailable."""
+        return call("rdr2_mission_state")
+
+    if local:
+        register_waypoints(server)
+
+    if sys.platform == "win32" and os.environ.get("RDR2_ENABLE_SCREENSHOTS") == "1" and (local or http_screenshots):
+        register_screenshot(server)
+
+    return server
+
+
+def register_waypoints(server: FastMCP):
     from waypoint_control import exchange, token as waypoint_token
 
     if waypoint_token():
@@ -115,27 +136,26 @@ def build_server(*, local: bool, port: int, live_http: bool = False) -> FastMCP:
             """Poll the latest route request; dispatched does not confirm the map effect."""
             return waypoint_exchange(2, epoch=epoch, request_id=request_id)
 
-    if sys.platform == "win32" and os.environ.get("RDR2_ENABLE_SCREENSHOTS") == "1":
-        @server.tool(structured_output=False)
-        def rdr2_screenshot(confirm: bool = False) -> Image | str:
-            """With player confirmation, return one screenshot of the foreground Story Mode game window."""
-            if confirm is not True:
-                return _text({"state": "confirmation_required"})
-            from local_tools import bridge
-            from window_capture import capture_png, story_producer
-            process = bridge.find_game_process()
-            if not process:
-                return _text({"state": "capture_unavailable"})
-            pid = process["pid"]
-            producer = story_producer(bridge.port, pid)
-            if producer is None:
-                return _text({"state": "story_mode_not_verified"})
-            png = capture_png(pid)
-            if png is not None and story_producer(bridge.port, pid) == producer:
-                return Image(data=png, format="png")
-            return _text({"state": "capture_unavailable",
-                          "hint": "Keep the game visible and in the foreground in Story Mode."})
-    return server
+def register_screenshot(server: FastMCP):
+    @server.tool(structured_output=False)
+    def rdr2_screenshot(confirm: bool = False) -> Image | str:
+        """With player confirmation, return one screenshot of the foreground Story Mode game window."""
+        if confirm is not True:
+            return _text({"state": "confirmation_required"})
+        from local_tools import bridge
+        from window_capture import capture_png, story_producer
+        process = bridge.find_game_process()
+        if not process:
+            return _text({"state": "capture_unavailable"})
+        pid = process["pid"]
+        producer = story_producer(bridge.port, pid)
+        if producer is None:
+            return _text({"state": "story_mode_not_verified"})
+        png = capture_png(pid)
+        if png is not None and story_producer(bridge.port, pid) == producer:
+            return Image(data=png, format="png")
+        return _text({"state": "capture_unavailable",
+                      "hint": "Keep the game visible and in the foreground in Story Mode."})
 
 
 class RequireLocalBearer:
@@ -162,7 +182,14 @@ def main():
     parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--live-http", action="store_true", help="Opt in to read-only live telemetry over authenticated loopback HTTP")
+    parser.add_argument("--http-screenshots", action="store_true", help="Allow confirmed game screenshots over live HTTP")
     args = parser.parse_args()
+    if args.http_screenshots and not args.live_http:
+        parser.error("--http-screenshots requires --live-http")
+    if args.live_http and (args.transport != "streamable-http" or sys.platform != "win32"):
+        parser.error("--live-http requires Windows and streamable-http")
+    if args.live_http and re.fullmatch(r"[0-9a-f]{64}", os.environ.get("RDR2_BRIDGE_TOKEN", "")) is None:
+        parser.error("--live-http requires RDR2_BRIDGE_TOKEN")
     if not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
     local = args.transport == "stdio"
@@ -172,9 +199,9 @@ def main():
         token = os.environ.get("RDR2_MCP_HTTP_TOKEN", "")
         if re.fullmatch(r"[0-9a-f]{64}", token) is None:
             parser.error("HTTP requires RDR2_MCP_HTTP_TOKEN (64 lowercase hex characters)")
-        if token == os.environ.get("RDR2_BRIDGE_TOKEN"):
-            parser.error("Use different bearer tokens for the MCP server and native bridge")
-        server = build_server(local=False, port=args.port, live_http=args.live_http)
+        if token in (os.environ.get("RDR2_BRIDGE_TOKEN"), os.environ.get("RDR2_WAYPOINT_TOKEN")):
+            parser.error("Use distinct bearer tokens for MCP, native bridge and waypoint control")
+        server = build_server(local=False, port=args.port, live_http=args.live_http, http_screenshots=args.http_screenshots)
         uvicorn.run(
             RequireLocalBearer(server.streamable_http_app(), token),
             host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False,

@@ -19,7 +19,7 @@
 
 * **⚡ Real-Time Player Telemetry (`rdr2_player_state`):** Live query of Arthur's world coordinates (`x, y, z`), heading, region/town & nearest landmark, health/stamina/dead-eye cores & ranks, cash balance, bounty & wanted level, active & owned weapons (including ammo & arrow counts), and consumables/herbs inventory.
 * **🏆 Live Challenge Tracking (`rdr2_challenges`):** Tracks all **9 Story Mode challenge categories (90 ranks total)** — Bandit, Explorer, Gambler, Herbalist, Horseman, Master Hunter, Sharpshooter, Survivalist, and Weapons Expert — with completed ranks, active rank objective, live integer progress counters, and multi-subgoal breakdowns.
-* **🏕️ Live Camp Upgrades Tracking (`rdr2_camp_upgrades`):** Tracks all **8 Camp Ledger upgrades** (Lodging / Fast Travel Map, Provisions, Medicine, Munitions, Leather Working Tools, Horse Station, Chicken Coop, Camp Boat) with current tier, unlock flags, next tier price, and remaining total cost.
+* **🏕️ Live Camp Upgrades Tracking (`rdr2_camp_upgrades`):** Experimental tracking of **8 Camp Ledger upgrades** (Lodging / Fast Travel Map, Provisions, Medicine, Munitions, Leather Working Tools, Horse Station, Chicken Coop, Camp Boat) with current tier, unlock flags, next tier price, and remaining total cost.
 * **📿 Live Trinkets & Talismans Tracker (`rdr2_trinkets`):** Tracks all **25 Story Mode Trinkets & Talismans**, active passive bonuses, missing items with sources, and **9 rare Talisman crafting ingredients** (Silver Chain Bracelet, Quartz Chunk, Abalone Shell Fragment, Cobalt Petrified Wood, etc.) currently in Arthur's satchel.
 * **🐴 Horse Tracking (`rdr2_horse_state`):** Monitor your active horse's spawn & mounted status, model hash, distance to Arthur, health/stamina cores & values, and bonding rank.
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
@@ -115,13 +115,13 @@ py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requi
 ### MCP transports
 
 The default entry point is FastMCP over stdio for local use. The authenticated HTTP
-pilot serves only the offline encyclopedia; it does not import the Windows
-game bridge and exposes no game telemetry, captures, input or waypoint writes.
+server defaults to the offline encyclopedia. On Windows, opt in to authenticated
+read-only Story Mode telemetry using `--live-http`. GPS remains stdio-only.
 Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http`.
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client
 to send it as a bearer header. Use a different secret from `RDR2_BRIDGE_TOKEN`.
-Do not forward this pilot to other machines. The [MCPHub runbook](docs/RUNBOOK.md#optional-local-mcphub-14-pilot) records the offline integration test and its limits.
+Keep the listener on loopback; use only private authenticated forwarding as described in the [MCPHub runbook](docs/RUNBOOK.md#optional-local-mcphub-14-pilot) records the offline integration test and its limits.
 
 ### Local telemetry authentication
 
@@ -143,7 +143,7 @@ The supported ScriptHook callback publishes no game data unless the active-playe
 and inactive-network checks all succeed. Missing or ambiguous results deny telemetry.
 The legacy input and direct-write waypoint tools are not exposed. The opt-in Story Mode GPS route below is a separate local queue. Red Dead Online is not supported.
 
-### Optional screenshots (Windows local stdio only)
+### Optional screenshots (Windows)
 
 Set `RDR2_ENABLE_SCREENSHOTS=1` in the local MCP server environment and restart
 the client to expose `rdr2_screenshot`. Only call with `confirm=true` once the
@@ -152,7 +152,22 @@ the foreground, and providing authenticated Story Mode telemetry. The tool
 returns one bounded PNG as MCP image content; it never saves an image or falls
 back to reading the desktop. A minimized game, a timed-out capture, or a blank
 DirectX capture returns an unavailable result. Screenshots are not available
-through the offline HTTP/MCPHub endpoint.
+through the offline HTTP endpoint. For live HTTP, additionally pass `--http-screenshots`.
+The confirmation argument is a client convention, not proof of human approval.
+
+### Companion tools and reliability limits
+
+- `rdr2_inventory_changes`: demand-driven net count changes within the tracked catalog
+  (not a full satchel, pickup event log, or proof of item acquisition). Resets on
+  connection/producer changes, invalid counts or sampling gaps above two seconds.
+- `rdr2_mission_state`: advisory native mission flag; title, objective and chapter are
+  not inferred. Use optional screenshots for visual context when the player agrees.
+- Reference tools accept caller-declared `chapter` and explicit `allow_spoilers`.
+  Acquisition hints for trinkets are hidden by default; animal/camp lookup requires
+  chapter 2+ or opt-in. This is not an automatic save-aware spoiler filter.
+- Camp ledger globals are build-dependent and disabled by default. Only for
+  experimental validation, set `RDR2_ENABLE_EXPERIMENTAL_CAMP=1` in the game
+  environment. Unknown/invalid data does not produce a remaining-cost estimate.
 
 ### Experimental Story Mode GPS route (local stdio only)
 
