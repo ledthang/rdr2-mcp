@@ -5,13 +5,13 @@ Connects to a running Red Dead Redemption 2 instance via:
 2. Windows process and window metadata (no telemetry fallback in MCP status)
 """
 
-import math
 import ctypes
 from typing import Dict, Any, Optional, Tuple
 
 from telemetry_http import fetch_status
 from telemetry_state import TelemetryReader
 from inventory_changes import InventoryChanges
+from locations import nearest_locations
 
 
 DEFAULT_HTTP_PORT = 28999
@@ -59,43 +59,6 @@ WEAPON_HASH_FALLBACK: Dict[str, str] = {
     "0xF6687C5A": "Binoculars",
 }
 
-LANDMARKS: Dict[str, Dict[str, Any]] = {
-    "horseshoe overlook": {"name": "Horseshoe Overlook", "x": -100.0, "y": -40.0, "z": 95.0, "region": "The Heartlands"},
-    "calibans seat": {"name": "Caliban's Seat (Jack Hall Map 1 Treasure)", "x": -175.0, "y": 360.0, "z": 115.0, "region": "The Heartlands"},
-    "cotorra springs": {"name": "Cotorra Springs (Jack Hall Map 2 Treasure)", "x": 240.46, "y": 1968.31, "z": 206.57, "region": "Grizzlies East"},
-    "ocreaghs run island": {"name": "O'Creagh's Run Island (Jack Hall Map 3 - 2 Gold Bars)", "x": 1822.5, "y": 1690.4, "z": 252.1, "region": "Grizzlies East"},
-    "cairn lake cabin": {"name": "Cairn Lake Cabin (Poisonous Trail Map 1)", "x": -1329.0, "y": 2407.0, "z": 310.5, "region": "Grizzlies West"},
-    "face rock": {"name": "Face Rock (Poisonous Trail Map 2)", "x": 1075.0, "y": -655.0, "z": 82.0, "region": "Scarlett Meadows"},
-    "valentine": {"name": "Valentine", "x": -180.0, "y": 600.0, "z": 110.0, "region": "The Heartlands"},
-    "limpany": {"name": "Limpany", "x": -350.0, "y": -220.0, "z": 80.0, "region": "The Heartlands"},
-    "emerald ranch": {"name": "Emerald Ranch", "x": 1200.0, "y": 250.0, "z": 85.0, "region": "The Heartlands"},
-    "emerald ranch fence": {"name": "Emerald Ranch Fence (Seamus)", "x": 1417.82, "y": 268.03, "z": 89.62, "region": "The Heartlands"},
-    "lake isabella": {"name": "Lake Isabella", "x": -1400.0, "y": 1400.0, "z": 300.0, "region": "Grizzlies West"},
-    "strawberry": {"name": "Strawberry", "x": -1750.0, "y": -400.0, "z": 160.0, "region": "Big Valley"},
-    "rhodes": {"name": "Rhodes", "x": 1250.0, "y": -1300.0, "z": 70.0, "region": "Scarlett Meadows"},
-    "rhodes fence": {"name": "Rhodes Fence", "x": 1322.80, "y": -1142.75, "z": 81.80, "region": "Scarlett Meadows"},
-    "rhodes gunsmith": {"name": "Rhodes Gunsmith (Free Lancaster Repeater)", "x": 1328.0, "y": -1322.0, "z": 77.8, "region": "Scarlett Meadows"},
-    "legendary fox": {"name": "Legendary Fox (Mattock Pond East Slope)", "x": 1345.0, "y": -1035.0, "z": 76.0, "region": "Scarlett Meadows"},
-    "bolger glade": {"name": "Bolger Glade", "x": 1365.0, "y": -1870.0, "z": 62.0, "region": "Scarlett Meadows"},
-    "old harry fen panther": {"name": "Old Harry Fen Panther Woods", "x": 1418.0, "y": -2135.0, "z": 52.0, "region": "Scarlett Meadows"},
-    "panther": {"name": "Old Harry Fen Panther Woods", "x": 1418.0, "y": -2135.0, "z": 52.0, "region": "Scarlett Meadows"},
-    "iguana island": {"name": "Iguana Island Crossing (Clemens Point)", "x": 685.0, "y": -1260.0, "z": 42.5, "region": "Scarlett Meadows"},
-    "saint denis": {"name": "Saint Denis", "x": 2500.0, "y": -1200.0, "z": 45.0, "region": "Bayou Nwa"},
-    "saint denis fence": {"name": "Saint Denis Fence", "x": 2849.29, "y": -1203.05, "z": 47.69, "region": "Bayou Nwa"},
-    "saint denis trapper": {"name": "Saint Denis Trapper", "x": 2831.33, "y": -1227.62, "z": 47.65, "region": "Bayou Nwa"},
-    "van horn fence": {"name": "Van Horn Fence", "x": 2983.45, "y": 430.15, "z": 51.18, "region": "Roanoke Ridge"},
-    "big valley trapper": {"name": "Big Valley Trapper", "x": -2838.72, "y": 130.93, "z": 184.12, "region": "Big Valley"},
-    "big valley cougar": {"name": "Big Valley Cougar Spawn", "x": -2750.0, "y": -50.0, "z": 155.0, "region": "Big Valley"},
-    "lake owanjila": {"name": "Lake Owanjila (Beaver Shore)", "x": -2615.0, "y": -385.0, "z": 147.0, "region": "Big Valley"},
-    "beaver": {"name": "Lake Owanjila (Beaver Shore)", "x": -2615.0, "y": -385.0, "z": 147.0, "region": "Big Valley"},
-    "riggs station trapper": {"name": "Riggs Station Trapper", "x": -1003.0, "y": -547.0, "z": 99.0, "region": "Big Valley"},
-    "roanoke ridge trapper": {"name": "Roanoke Ridge Trapper", "x": 2340.0, "y": 1580.0, "z": 200.0, "region": "Roanoke Ridge"},
-    "annesburg cougar": {"name": "Annesburg North Cougar Spawn", "x": 2880.0, "y": 1620.0, "z": 102.0, "region": "Roanoke Ridge"},
-    "tall trees trapper": {"name": "Tall Trees Trapper", "x": -1990.0, "y": -1860.0, "z": 75.0, "region": "Tall Trees"},
-    "clear": {"name": "Clear Waypoint", "x": 0.0, "y": 0.0, "z": 0.0, "region": "None"},
-    "off": {"name": "Clear Waypoint", "x": 0.0, "y": 0.0, "z": 0.0, "region": "None"},
-}
-
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 
@@ -113,25 +76,12 @@ def _decode_zone_hash(hash_val: Any, mapping: Dict[int, str]) -> Optional[str]:
 
 
 def _nearest_landmark(x: float, y: float) -> Optional[Dict[str, Any]]:
-    """Find the closest named RDR2 landmark using Euclidean XY distance."""
-    best_key = None
-    best_dist = float("inf")
-    for key, lm in LANDMARKS.items():
-        if lm["x"] == 0.0 and lm["y"] == 0.0:
-            continue
-        dist = math.hypot(x - lm["x"], y - lm["y"])
-        if dist < best_dist:
-            best_dist = dist
-            best_key = key
-    if best_key is None:
+    """Return an explicitly unverified nearest XY candidate, if available."""
+    try:
+        candidates = nearest_locations(x, y, limit=1)
+    except (OSError, ValueError):
         return None
-    lm = LANDMARKS[best_key]
-    return {
-        "key": best_key,
-        "name": lm["name"].split(" (", 1)[0],
-        "region": lm["region"],
-        "distance_m": round(best_dist, 1),
-    }
+    return candidates[0] if candidates else None
 
 
 class RECT(ctypes.Structure):
@@ -165,7 +115,7 @@ class RDR2Bridge:
             world["district"] = _decode_zone_hash(world.get("district_hash"), DISTRICT_NAMES)
             coords = player.get("coords") if isinstance(player, dict) else None
             if isinstance(coords, dict) and "x" in coords and "y" in coords:
-                world["nearest_landmark"] = _nearest_landmark(float(coords["x"]), float(coords["y"]))
+                world["nearest_landmark"] = _nearest_landmark(coords["x"], coords["y"])
                 if isinstance(player, dict):
                     player["region"] = world["district"] or world["state"]
                     if world["town"]:

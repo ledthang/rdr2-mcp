@@ -71,7 +71,8 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(names(await off.list_tools()), {"rdr2_encyclopedia"})
         expected = {"rdr2_encyclopedia", "rdr2_status", "rdr2_player_state", "rdr2_horse_state",
                     "rdr2_world_info", "rdr2_challenges", "rdr2_camp_upgrades", "rdr2_trinkets",
-                    "rdr2_inventory_changes", "rdr2_mission_state"}
+                    "rdr2_inventory_changes", "rdr2_mission_state",
+                    "rdr2_get_current_location", "rdr2_capture_location_anchor"}
         self.assertEqual(names(await live.list_tools()), expected)
         self.assertEqual(names(await capture.list_tools()), expected | {"rdr2_screenshot"})
 
