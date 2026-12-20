@@ -23,6 +23,8 @@
 #include "snapshot_store.h"
 #include "story_mode.h"
 #include "story_cache.h"
+#include "horse_cargo.h"
+#include "satchel_count.h"
 #include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -297,7 +299,15 @@ static const InventoryQuery INVENTORY_TABLE[] = {
     {"horse_reviver", "CONSUMABLE_HORSE_REVIVER"},
     {"oregano", "CONSUMABLE_HERB_OREGANO"},
     {"creeping_thyme", "CONSUMABLE_HERB_CREEPING_THYME"},
-    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"}
+    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"},
+    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"},
+    {"raw_big_game_meat", "PROVISION_BIG_GAME_MEAT"},
+    {"raw_gristly_mutton", "PROVISION_GRISTLY_MUTTON"},
+    {"raw_mature_venison", "PROVISION_MATURE_VENISON"},
+    {"raw_prime_beef", "PROVISION_PRIME_BEEF"},
+    {"rabbit_pelt_standard", "PROVISION_RABBIT_PELT"},
+    {"rabbit_pelt_poor", "PROVISION_RABBIT_PELT_POOR"},
+    {"rabbit_pelt_perfect", "PROVISION_RABBIT_PELT_PRISTINE"}
 };
 
 struct ChallengeCategory {
@@ -1055,6 +1065,7 @@ static void TickTelemetryOnce() {
         return;
     }
     static char local_buf[SNAPSHOT_CAPACITY];
+    int payload_written = 0;
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
@@ -1119,6 +1130,21 @@ static void TickTelemetryOnce() {
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
             }
 
+            // Do not attribute last-mounted fallback cargo to the active horse.
+            char horse_cargo_json[768];
+            const bool current_or_owned = has_horse &&
+                ((on_mount && call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed) == mount) ||
+                 call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId) == mount);
+            horse_cargo::BuildHorseCargo(horse_cargo_json, sizeof(horse_cargo_json),
+                current_or_owned ? mount : 0,
+                [](UINT64 hash, auto... args) -> std::optional<uint32_t> {
+                    fn_nativeInit(hash);
+                    (fn_nativePush64(static_cast<UINT64>(args)), ...);
+                    const auto* value = fn_nativeCall();
+                    if (!value) return std::nullopt;
+                    return static_cast<uint32_t>(value[0]);
+                });
+
             // Active weapon
             uint32_t cur_weapon_hash = 0;
             call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0);
@@ -1159,16 +1185,26 @@ static void TickTelemetryOnce() {
             snprintf(arrows_json + apos, sizeof(arrows_json) - apos, "}");
 
             // Inventory / Satchel items & Trinkets
-            int inv_id = call_int_1(0x13D234A2A3F66E63ULL, (UINT64)playerPed);
-            // No guessed player inventory ID: unavailable instead of a false zero count.
-
+            fn_nativeInit(0x13D234A2A3F66E63ULL);
+            fn_nativePush64(static_cast<UINT64>(playerPed));
+            const auto* inventory_result = fn_nativeCall();
+            const int inv_id = satchel_count::story_inventory_id(inventory_result);
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
+            bool first_item = true;
             size_t inv_count = sizeof(INVENTORY_TABLE) / sizeof(INVENTORY_TABLE[0]);
             for (size_t i = 0; inv_id > 0 && i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
-                int qty = call_int_3(0xE787F05DFC977BDEULL, (UINT64)inv_id, (UINT64)joaat(INVENTORY_TABLE[i].item_id), 0);
-                ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
-                                 "%s\"%s\":%d", i == 0 ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                fn_nativeInit(0xE787F05DFC977BDEULL);
+                fn_nativePush64(static_cast<UINT64>(inv_id));
+                fn_nativePush64(joaat(INVENTORY_TABLE[i].item_id));
+                fn_nativePush64(0);
+                const auto* count_result = fn_nativeCall();
+                const int n = satchel_count::append(inv_json + ipos, sizeof(inv_json) - ipos,
+                                                    count_result, INVENTORY_TABLE[i].key, first_item);
+                if (n < 0) break;
+                if (!n) continue;
+                ipos += n;
+                first_item = false;
             }
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
@@ -1184,7 +1220,7 @@ static void TickTelemetryOnce() {
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
-            snprintf(local_buf, sizeof(local_buf),
+            payload_written = snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
                 "  \"in_game\": true,\n"
@@ -1220,7 +1256,8 @@ static void TickTelemetryOnce() {
                 "    \"max_health\": %d,\n"
                 "    \"health_core\": %d,\n"
                 "    \"stamina_core\": %d,\n"
-                "    \"bonding_rank\": %d\n"
+                "    \"bonding_rank\": %d,\n"
+                "    \"cargo\": %s\n"
                 "  },\n"
                 "  \"world\": {\n"
                 "    \"mission_flag\": %s,\n"
@@ -1256,7 +1293,7 @@ static void TickTelemetryOnce() {
                 h_dist,
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
-                h_bonding,
+                h_bonding, horse_cargo_json,
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
@@ -1271,8 +1308,10 @@ static void TickTelemetryOnce() {
 
     const bool story = identity.matches(ReadStoryIdentity()) &&
         AllowStorySample(static_cast<UINT64>(playerId));
-    PublishStorySnapshot(story ? local_buf : "null");
-    if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    const bool payload_complete = payload_written > 0 &&
+        static_cast<size_t>(payload_written) < sizeof(local_buf);
+    PublishStorySnapshot(story && payload_complete ? local_buf : "null");
+    if (story && payload_complete) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }

@@ -1,5 +1,8 @@
 #include "story_mode.h"
 #include "story_cache.h"
+#include "horse_cargo.h"
+#include <cstring>
+#include <optional>
 
 using B = NativeBool;
 static_assert(checked_bool(0) == B::No && checked_bool(1) == B::Yes);
@@ -28,4 +31,35 @@ constexpr bool cache_regression() {
     return !arthur.matches(john) && !john.matches(other) && other.matches(other);
 }
 static_assert(cache_regression());
-int main() { return 0; }
+int main() {
+    char payload[768];
+    int calls = 0;
+    const auto invoke = [&](std::uint64_t hash, auto... values) -> std::optional<std::uint32_t> {
+        const std::uint64_t args[] = {static_cast<std::uint64_t>(values)...};
+        ++calls;
+        switch (hash) {
+        case 0x608BC6A6AACD5036ULL:
+            if (sizeof...(values) != 4) return std::nullopt;
+            if (args[2] == 5) return std::nullopt;
+            else {
+                const std::uint64_t record[] = {1, 2, args[2], args[2] == 6 ? 0u : 42u};
+                std::memcpy(reinterpret_cast<void*>(args[0]), record, sizeof record);
+                return 1;
+            }
+        case 0xD42BD6EB2E0F1677ULL:
+        case 0xCF8176912DDA4EA5ULL: return 1;
+        case 0xB980061DA992779DULL: return 0;
+        case 0x7BCC6087D130312AULL: return 2;
+        default: return std::nullopt;
+        }
+    };
+    horse_cargo::BuildHorseCargo(payload, sizeof payload, 0, invoke);
+    if (calls || std::strstr(payload, "\"slots\"")) return 1;
+    horse_cargo::BuildHorseCargo(payload, sizeof payload, 7, invoke);
+    if (calls != 7 ||
+        !std::strstr(payload, "\"slot\":5,\"state\":\"unavailable\"") ||
+        !std::strstr(payload, "\"slot\":6,\"state\":\"unavailable\"") ||
+        !std::strstr(payload, "\"slot\":7,\"state\":\"observed\"") ||
+        !std::strstr(payload, "\"skinning_quality\":\"high\"")) return 2;
+    return 0;
+}
