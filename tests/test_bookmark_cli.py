@@ -1,3 +1,4 @@
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -42,7 +43,7 @@ class BookmarkCliTests(unittest.TestCase):
         self.assertFalse(json.loads(self.call("delete", "1", "--confirm").stdout)["deleted"])
 
     def test_foreign_database_preserved(self):
-        with sqlite3.connect(self.db) as con:
+        with closing(sqlite3.connect(self.db)) as con, con:
             con.execute("CREATE TABLE foreign_data (value TEXT)")
         before = self.db.read_bytes()
         self.assertNotEqual(self.call("add", self.record).returncode, 0)
