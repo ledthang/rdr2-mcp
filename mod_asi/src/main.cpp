@@ -1189,6 +1189,29 @@ static void TickTelemetryOnce() {
             int minutes = call_int_0(0x4E162231B823DBBFULL);                             // GET_CLOCK_MINUTES
             float temp_c = call_float_3f(0xB98B78C3768AF6E0ULL, px, py, pz);             // _GET_TEMPERATURE_AT_COORDS
 
+            // Fixed read-only native with documented Hash*, Hash*, float* outputs.
+            UINT64 weather_from_slot = 0, weather_to_slot = 0, weather_blend_slot = 0xBF800000ULL;
+            float weather_blend;
+            fn_nativeInit(0x0AC679B2342F14F2ULL);
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_from_slot));
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_to_slot));
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_blend_slot));
+            fn_nativeCall();
+            const uint32_t weather_from = static_cast<uint32_t>(weather_from_slot);
+            const uint32_t weather_to = static_cast<uint32_t>(weather_to_slot);
+            const uint32_t blend_bits = static_cast<uint32_t>(weather_blend_slot);
+            memcpy(&weather_blend, &blend_bits, sizeof(weather_blend));
+            char weather_json[112] = "null";
+            if (weather_from && weather_to && weather_blend >= 0.0f && weather_blend <= 1.0f) {
+                snprintf(weather_json, sizeof(weather_json),
+                         "{\"from_hash\":\"0x%08X\",\"to_hash\":\"0x%08X\",\"blend_to\":%.4f}",
+                snprintf(weather_json, sizeof(weather_json),
+                         "{\"from_hash\":\"0x%08X\",\"to_hash\":\"0x%08X\",\"blend_to\":%.4f}",
+                         weather_from, weather_to, weather_blend);
+            }
+            const UINT64 effect_ped = static_cast<UINT64>(playerPed);
+            const auto drunk = ReadModeBool(0x50F124E6EF188B22ULL, &effect_ped);
+
             uint32_t state_hash = call_zone_at_coords(px, py, pz, 0);
             bool town_zone_read = false;
             uint32_t town_hash = call_zone_at_coords(px, py, pz, 1, &town_zone_read);
@@ -1464,6 +1487,8 @@ static void TickTelemetryOnce() {
                 "    \"mission_flag\": %s,\n"
                 "    \"time\": \"%02d:%02d\",\n"
                 "    \"temperature_c\": %.1f,\n"
+                "    \"weather_transition\": %s,\n"
+                "    \"player_drunk\": %s,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
                 "    \"town_hash\": \"0x%08X\",\n"
                 "    \"town_zone_read\": %s,\n"
