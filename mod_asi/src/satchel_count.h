@@ -3,6 +3,13 @@
 #include <cstdio>
 
 namespace satchel_count {
+template<class Word>
+int story_inventory_id(const Word* result) {
+    // Canonical inventory only. MP, backup, snapshot and other ped handles
+    // are not interchangeable with the Story Mode subject's live satchel.
+    return result && static_cast<std::uint32_t>(result[0]) == 1 ? 1 : -1;
+}
+
 // Missing return pointers and negative sentinels never synthesize a zero.
 template<class Word>
 int append(char* out, std::size_t capacity, const Word* result,

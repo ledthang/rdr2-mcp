@@ -8,6 +8,12 @@
 int main() {
     using Word = std::uint64_t;
     char counts[64] = "untouched";
+    const Word canonical = 1;
+    const Word foreign_ids[] = {0, 2, 5, 6, 0xFFFFFFFFu, 0x12345678u};
+    if (satchel_count::story_inventory_id<Word>(nullptr) != -1 ||
+        satchel_count::story_inventory_id(&canonical) != 1) return 12;
+    for (const auto foreign_id : foreign_ids)
+        if (satchel_count::story_inventory_id(&foreign_id) != -1) return 13;
     const Word negative = 0xFFFFFFFFu, zero = 0, positive = 3;
     if (satchel_count::append<Word>(counts, sizeof counts, nullptr, "x", true) ||
         std::strcmp(counts, "untouched") != 0) return 8;

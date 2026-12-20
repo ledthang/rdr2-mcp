@@ -1160,8 +1160,7 @@ static void TickTelemetryOnce() {
             fn_nativeInit(0x13D234A2A3F66E63ULL);
             fn_nativePush64(static_cast<UINT64>(playerPed));
             const auto* inventory_result = fn_nativeCall();
-            const int raw_inv_id = inventory_result ? static_cast<int>(inventory_result[0]) : -1;
-            const int inv_id = raw_inv_id == 1 ? raw_inv_id : -1; // Canonical Story Mode inventory only.
+            const int inv_id = satchel_count::story_inventory_id(inventory_result);
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
             bool first_item = true;
