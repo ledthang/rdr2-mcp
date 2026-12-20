@@ -6,6 +6,8 @@ import unittest
 import warnings
 from zipfile import ZipFile
 
+from scripts.package_windows import package
+
 from mcp_server.deployment_cli import ARCHIVE, ASI, REQUIRED, DiagnosticError, capture_report, package_report
 
 
@@ -37,6 +39,19 @@ class DeploymentTests(unittest.TestCase):
         report = package_report(self.archive, self.checksum, installed_asi=installed)
         self.assertFalse(report["installed_matches"][ASI])
         self.assertNotIn(str(self.root), json.dumps(report))
+
+    def test_real_packager_output_and_attribution(self):
+        source = Path(__file__).resolve().parents[1]
+        dummy_asi = self.root / ASI
+        dummy_asi.write_bytes(b"not executable; verification fixture")
+        archive = package(source, dummy_asi, self.root / "real-package")
+        report = package_report(archive, archive.parent / "SHA256SUMS.txt",
+                                installed_asi=dummy_asi,
+                                installed_server=source / "mcp_server" / "server.py")
+        self.assertEqual(report["installed_matches"], {ASI: True, "mcp_server/server.py": True})
+        with ZipFile(archive) as bundle:
+            name = "docs/RDR2-HASHDATABASE-LICENSE.txt"
+            self.assertEqual(bundle.read(name), (source / name).read_bytes())
 
     def test_rejects_hash_mismatch_duplicate_and_path_escape(self):
         self.package()

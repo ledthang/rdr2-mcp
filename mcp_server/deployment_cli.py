@@ -13,7 +13,8 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 ARCHIVE = "rdr2-mcp-windows-x64.zip"
 ASI = "RDR2_MCP_Bridge.asi"
 SERVER = "mcp_server/server.py"
-REQUIRED = {ASI, SERVER, "mcp_server/requirements.txt", "README.md", "LICENSE", "docs/RUNBOOK.md"}
+REQUIRED = {ASI, SERVER, "mcp_server/requirements.txt", "README.md", "LICENSE", "docs/RUNBOOK.md",
+            "docs/RDR2-HASHDATABASE-LICENSE.txt"}
 MAX_PACKAGE = 64 * 1024 * 1024
 MAX_ROWS = 2000
 MAX_LINE = 128 * 1024
