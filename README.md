@@ -116,7 +116,7 @@ py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requi
 
 The default entry point is FastMCP over stdio for local use. The authenticated HTTP
 server defaults to the offline encyclopedia. On Windows, opt in to authenticated
-read-only Story Mode telemetry using `--live-http`. GPS is disabled over HTTP by default; explicitly enable it with `--http-waypoints` alongside `--live-http`.
+read-only Story Mode telemetry using `--live-http`. GPS is disabled over HTTP by default; explicitly enable it with `--http-waypoints` alongside `--live-http`. Optional native debugging is separately gated by `RDR2_ENABLE_DIAGNOSTICS=1` in the game process and `--http-diagnostics` on the authenticated live MCP server. See the [diagnostic runbook](docs/RUNBOOK.md#opt-in-native-diagnostics).
 Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http`.
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client

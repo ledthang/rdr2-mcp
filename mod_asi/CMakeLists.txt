@@ -28,6 +28,7 @@ target_link_libraries(${PROJECT_NAME}
     ws2_32
     user32
     bcrypt
+    version
 )
 
 if(MSVC)
@@ -35,6 +36,11 @@ if(MSVC)
 endif()
 
 include(CTest)
+if(BUILD_TESTING)
+    add_executable(diagnostics_test ../tests/test_diagnostics.cpp)
+    target_include_directories(diagnostics_test PRIVATE src)
+    add_test(NAME diagnostics_fixed_probes COMMAND diagnostics_test)
+endif()
 if(BUILD_TESTING)
     add_executable(bridge_http_test ../tests/test_bridge_http.cpp)
     target_include_directories(bridge_http_test PRIVATE src)

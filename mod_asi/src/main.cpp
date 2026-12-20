@@ -9,6 +9,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <winver.h>
 #include <atomic>
 #include <stdio.h>
 #include <stdint.h>
@@ -16,6 +17,7 @@
 #include <string.h>
 #include <math.h>
 #include "bridge_http.h"
+#include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
 #include "waypoint_wire.h"
@@ -65,6 +67,12 @@ struct SnapshotLock {
 
 static constexpr size_t SNAPSHOT_CAPACITY = 16384;
 static SnapshotStore<SnapshotLock, SNAPSHOT_CAPACITY> g_snapshots;
+static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots;
+static std::atomic<bool> g_diagnostics_enabled{false};
+static unsigned g_game_file_version[4]{};
+static bool g_game_file_version_known = false;
+static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
+static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
 static int g_chal_refresh_ticks = 0;
 
@@ -671,7 +679,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
         used += n;
         const std::string_view view(request, used);
         if (view.find("\r\n\r\n") != view.npos) {
-            status = bridge_http::authorize(view, host, token);
+            status = bridge_http::authorize(view, host, token, g_diagnostics_enabled.load());
             break;
         }
     }
@@ -681,12 +689,17 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
     switch (status) {
     case 200: {
         reason = "OK";
-        const auto snapshot = g_snapshots.read();
-        snprintf(body, sizeof(body),
-            "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
-            "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
-            static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
-            snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
+        const auto format = [&](const auto& snapshot) {
+            snprintf(body, sizeof(body),
+                "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+                "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
+                static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
+                snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
+        };
+        if (std::string_view(request, used).find("GET /diagnostics HTTP/1.1\r\n") == 0)
+            format(g_diagnostic_snapshots.read());
+        else
+            format(g_snapshots.read());
         break;
     }
     case 403: reason = "Forbidden"; break;
@@ -916,9 +929,62 @@ static bool AllowStorySample(UINT64 player) {
     return allow_story_sample(active, in_session, network_game, playing);
 }
 
+// Read executable version metadata once, not memory offsets or filenames in the response.
+static void ResolveGameFileVersion() {
+    wchar_t path[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    DWORD ignored = 0;
+    const DWORD size = GetFileVersionInfoSizeW(path, &ignored);
+    static unsigned char data[64 * 1024];
+    if (!size || size > sizeof(data)) return;
+    if (!GetFileVersionInfoW(path, 0, size, data)) return;
+    void* value = nullptr;
+    UINT value_size = 0;
+    if (!VerQueryValueW(data, L"\\", &value, &value_size) ||
+        !value || value_size < sizeof(VS_FIXEDFILEINFO)) return;
+    const auto* version = static_cast<const VS_FIXEDFILEINFO*>(value);
+    if (version->dwSignature != 0xFEEF04BD) return;
+    g_game_file_version[0] = HIWORD(version->dwFileVersionMS);
+    g_game_file_version[1] = LOWORD(version->dwFileVersionMS);
+    g_game_file_version[2] = HIWORD(version->dwFileVersionLS);
+    g_game_file_version[3] = LOWORD(version->dwFileVersionLS);
+    g_game_file_version_known = true;
+}
+
+static void PublishDiagnosticSnapshot(const char* payload) {
+    const auto stamp = CaptureFileTime();
+    g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
+}
+
+static void SampleDiagnostics(UINT64 player, uint32_t ped) {
+    if (!g_diagnostics_enabled) return;
+    const auto now = GetTickCount64();
+    if (g_last_diagnostic_sample && now - g_last_diagnostic_sample < diagnostics::interval_ms) return;
+    g_last_diagnostic_sample = now;
+    const auto invoke = [now](UINT64 hash, const UINT64* args, size_t count) {
+        const auto start = GetTickCount64();
+        if (start - now >= diagnostics::work_budget_ms) return diagnostics::Result{};
+        fn_nativeInit(hash);
+        for (size_t i = 0; i < count; ++i) fn_nativePush64(args[i]);
+        const auto* result = fn_nativeCall();
+        // Capture only the typed 32-bit return slot, never pointers or unrelated memory.
+        return diagnostics::Result{result != nullptr, result ? static_cast<uint32_t>(result[0]) : 0,
+                                   GetTickCount64() - start};
+    };
+    char payload[diagnostics::capacity];
+    const bool built = diagnostics::build(payload, sizeof(payload),
+        g_game_file_version_known ? g_game_file_version : nullptr, ped, invoke);
+    PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
+}
+
 static void PublishStorySnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
-    g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, stamp);
+    if (!g_story_generation) g_story_generation = stamp;
+    g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
+    if (g_diagnostics_enabled && !strcmp(payload, "null")) {
+        PublishDiagnosticSnapshot("null");
+    }
 }
 
 static void TickTelemetryOnce() {
@@ -1150,7 +1216,9 @@ static void TickTelemetryOnce() {
             );
     }
 
-    PublishStorySnapshot(AllowStorySample(static_cast<UINT64>(playerId)) ? local_buf : "null");
+    const bool story = AllowStorySample(static_cast<UINT64>(playerId));
+    PublishStorySnapshot(story ? local_buf : "null");
+    if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }
@@ -1239,6 +1307,10 @@ static void ScriptMain() {
         Rdr2McpRequestStop();
         return;
     }
+    char diagnostics_flag[2]{};
+    g_diagnostics_enabled = GetEnvironmentVariableA("RDR2_ENABLE_DIAGNOSTICS", diagnostics_flag,
+        sizeof(diagnostics_flag)) == 1 && diagnostics_flag[0] == '1';
+    if (g_diagnostics_enabled) ResolveGameFileVersion();
     const HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
     if (!worker) {
         Rdr2McpRequestStop();

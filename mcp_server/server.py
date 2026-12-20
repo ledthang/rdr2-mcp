@@ -28,7 +28,8 @@ def _text(result: dict) -> str:
 
 
 def build_server(*, local: bool, port: int, live_http: bool = False, http_screenshots: bool = False,
-                 host: str = "127.0.0.1", allowed_hosts: tuple[str, ...] = (), http_waypoints: bool = False) -> FastMCP:
+                 host: str = "127.0.0.1", allowed_hosts: tuple[str, ...] = (), http_waypoints: bool = False,
+                 http_diagnostics: bool = False) -> FastMCP:
     server = FastMCP(
         "rdr2-mcp", host=host, port=port, streamable_http_path="/mcp",
         stateless_http=True, json_response=True, max_request_body_size=16384,
@@ -99,6 +100,21 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
     def rdr2_mission_state() -> str:
         """Return the advisory mission flag; title and objective are unavailable."""
         return call("rdr2_mission_state")
+
+    if not local and live_http and http_diagnostics:
+        from diagnostics import DiagnosticReader
+        reader = DiagnosticReader()
+
+        @server.tool(structured_output=False)
+        def rdr2_diagnostics(confirm: bool = False) -> str:
+            """With explicit confirmation, read a bounded opt-in native diagnostic snapshot.
+            Raw values are not verified gameplay progress or item counts."""
+            if confirm is not True:
+                return _text({"state": "confirmation_required"})
+            from local_tools import bridge
+            with call_lock:
+                process = bridge.find_game_process()
+                return _text(reader.read(process["pid"] if process else None))
 
     if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
@@ -208,7 +224,11 @@ def main():
     parser.add_argument("--live-http", action="store_true", help="Opt in to read-only live telemetry over authenticated loopback HTTP")
     parser.add_argument("--http-waypoints", action="store_true", help="Allow confirmed Story Mode GPS requests over authenticated live HTTP")
     parser.add_argument("--http-screenshots", action="store_true", help="Allow confirmed game screenshots over live HTTP")
+    parser.add_argument("--http-diagnostics", action="store_true",
+                        help="Expose confirmed, opt-in native probe results over authenticated live HTTP")
     args = parser.parse_args()
+    if args.http_diagnostics and not args.live_http:
+        parser.error("--http-diagnostics requires --live-http")
     if args.http_waypoints and not args.live_http:
         parser.error("--http-waypoints requires --live-http")
     if args.http_screenshots and not args.live_http:
@@ -238,7 +258,7 @@ def main():
             parser.error("HTTP requires RDR2_MCP_HTTP_TOKEN (64 lowercase hex characters)")
         if token in (os.environ.get("RDR2_BRIDGE_TOKEN"), os.environ.get("RDR2_WAYPOINT_TOKEN")):
             parser.error("Use distinct bearer tokens for MCP, native bridge and waypoint control")
-        server = build_server(local=False, port=args.port, live_http=args.live_http, http_screenshots=args.http_screenshots, host=args.host, allowed_hosts=allowed_hosts, http_waypoints=args.http_waypoints)
+        server = build_server(local=False, port=args.port, live_http=args.live_http, http_screenshots=args.http_screenshots, host=args.host, allowed_hosts=allowed_hosts, http_waypoints=args.http_waypoints, http_diagnostics=args.http_diagnostics)
         uvicorn.run(
             RequireLocalBearer(server.streamable_http_app(), token),
             host=args.host, port=args.port, proxy_headers=False, access_log=False,
