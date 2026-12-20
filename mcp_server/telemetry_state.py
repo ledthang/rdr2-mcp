@@ -90,6 +90,9 @@ class TelemetryReader:
                   "reconnected": self._reconnected}
         if self._snapshot is None:
             return health, None
+        version = self._snapshot.get("asi_api_version")
+        if isinstance(version, str) and re.fullmatch(r"[0-9]{1,4}\.[0-9]{1,4}", version):
+            health["asi_api_version"] = version
         captured = self._snapshot["captured_at_unix_ms"]
         health.update(
             producer_id=self._snapshot["producer_id"],

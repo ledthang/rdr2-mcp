@@ -20,6 +20,10 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
     if name == "rdr2_status":
         return bridge.get_full_status()
 
+    elif name == "rdr2_context":
+        from context_snapshot import build_context
+        return build_context(bridge.get_full_status())
+
     elif name == "rdr2_get_current_location":
         from locations import current_location
         return current_location(bridge.get_full_status(), **arguments)
