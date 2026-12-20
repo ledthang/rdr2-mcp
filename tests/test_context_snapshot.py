@@ -80,3 +80,23 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(result["sections"]["horse_cargo"]["state"], "partial")
         self.assertNotIn("cargo", result["sections"]["horse"]["data"])
         self.assertIsNone(result["sections"]["inventory"]["data"])
+
+
+class AuxiliaryContextTests(unittest.TestCase):
+    def test_configured_does_not_change_offline_sample(self):
+        normal = build_context({"running": False})
+        configured = build_context({"running": False}, diagnostics_registered=True,
+                                   recording_configured=True)
+        self.assertEqual(normal["auxiliary_capabilities"], {
+            "native_diagnostics": "not_exposed",
+            "live_snapshot_recording": "disabled",
+            "historical_replay": "offline_cli",
+        })
+        self.assertEqual(configured["auxiliary_capabilities"], {
+            "native_diagnostics": "registered",
+            "live_snapshot_recording": "configured",
+            "historical_replay": "offline_cli",
+        })
+        self.assertEqual(configured["source"], "unavailable")
+        self.assertIsNone(configured["sample"])
+        self.assertEqual(normal["sections"], configured["sections"])
