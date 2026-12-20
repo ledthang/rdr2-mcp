@@ -21,6 +21,7 @@
 #include "bridge_http.h"
 #include "diagnostics.h"
 #include "snapshot_store.h"
+#include "nearby_animals.h"
 #include "story_mode.h"
 #include "story_cache.h"
 #include "horse_cargo.h"
@@ -69,6 +70,14 @@ struct SnapshotLock {
     void lock() { AcquireSRWLockExclusive(&value); }
     void unlock() { ReleaseSRWLockExclusive(&value); }
 };
+
+using PedEnumerator = int (*)(int*, int);
+static PedEnumerator fn_worldGetAllPeds = nullptr;
+static bool g_nearby_enabled = false;
+static nearby::Sample g_nearby_sample{};
+static std::uint64_t g_nearby_last_ms = 0;
+static int g_nearby_last_ped = 0;
+static int g_nearby_last_player = -1;
 
 static constexpr size_t SNAPSHOT_CAPACITY = 16384;
 static SnapshotStore<SnapshotLock, SNAPSHOT_CAPACITY> g_snapshots;
@@ -1032,14 +1041,83 @@ static void SampleDiagnostics(UINT64 player, uint32_t ped) {
     PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
 }
 
+static void ResetNearbyAnimals();
+
 static void PublishStorySnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     if (!g_story_generation) g_story_generation = stamp;
     g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
     if (!strcmp(payload, "null")) {
         g_story_sections.invalidate();
+        ResetNearbyAnimals();
         if (g_diagnostics_enabled) PublishDiagnosticSnapshot("null");
     }
+}
+
+static bool InspectNearbyAnimal(int ped, nearby::Animal& animal) {
+    const auto id = static_cast<UINT64>(ped);
+    if (ReadModeBool(0xD42BD6EB2E0F1677ULL, &id) != NativeBool::Yes || // DOES_ENTITY_EXIST
+        ReadModeBool(0xCF8176912DDA4EA5ULL, &id) != NativeBool::Yes || // IS_ENTITY_A_PED
+        ReadModeBool(0xB980061DA992779DULL, &id) != NativeBool::No || // IS_PED_HUMAN
+        ReadModeBool(0x7D5B1F88E7504BBAULL, &id) != NativeBool::No) // IS_ENTITY_DEAD
+        return false;
+    const auto model = static_cast<UINT64>(call_u32_1(0xDA76A9F39210D365ULL, id));
+    if (!model || ReadModeBool(0x772A1969F649E902ULL, &model) != NativeBool::No) // IS_THIS_MODEL_A_HORSE
+        return false;
+    animal.species = call_u32_1(0x964000D355219FC0ULL, id); // _GET_PED_ANIMAL_TYPE
+    if (!animal.species) return false;
+    float x = NAN, y = NAN, z = NAN;
+    call_vec3_3(0xA86D5F069399F44DULL, id, 1, 0, &x, &y, &z);
+    animal.position = {x, y, z};
+    if (!nearby::valid(animal.position)) return false;
+    fn_nativeInit(0x7BCC6087D130312AULL); // _GET_PED_QUALITY; retain observed raw value only
+    fn_nativePush64(id);
+    if (const auto* value = fn_nativeCall()) animal.quality = static_cast<int>(*value);
+    return true;
+}
+
+static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, nearby::Point origin) {
+    snprintf(out, capacity, "null");
+    if (!g_nearby_enabled || !fn_worldGetAllPeds || !nearby::valid(origin)) return;
+    const auto now = GetTickCount64();
+    if (player != g_nearby_last_player || ped != g_nearby_last_ped) {
+        g_nearby_sample = {};
+        g_nearby_last_ped = ped;
+        g_nearby_last_player = player;
+    }
+    if (!g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
+        g_nearby_last_ms = now;
+        g_nearby_sample = nearby::scan(origin, ped, now, fn_worldGetAllPeds, InspectNearbyAnimal,
+            [player] { return AllowStorySample(static_cast<UINT64>(player)); }, GetTickCount64);
+    }
+    if (!g_nearby_sample.available || now - g_nearby_sample.captured_ms >= nearby::interval_ms) return;
+    size_t used = 0;
+    const auto append = [&](const char* format, auto... args) {
+        const auto written = snprintf(out + used, capacity - used, format, args...);
+        if (written < 0 || static_cast<size_t>(written) >= capacity - used) return false;
+        used += static_cast<size_t>(written);
+        return true;
+    };
+    bool ok = append("{\"state\":\"partial\",\"coverage\":\"bounded_loaded_pool\","
+        "\"radius_m\":100,\"age_ms\":%llu,\"animals\":[",
+        static_cast<unsigned long long>(now - g_nearby_sample.captured_ms));
+    for (size_t i = 0; ok && i < g_nearby_sample.size; ++i) {
+        const auto& item = g_nearby_sample.animals[i];
+        char quality[8] = "null";
+        if (item.quality >= 0) snprintf(quality, sizeof(quality), "%d", item.quality);
+        ok = append("%s{\"species_hash\":\"0x%08X\",\"quality_raw\":%s,"
+            "\"distance_m\":%.1f,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}",
+            i ? "," : "", item.species, quality, item.distance,
+            item.position.x, item.position.y, item.position.z);
+    }
+    if (!ok || !append("]}")) snprintf(out, capacity, "null");
+}
+
+static void ResetNearbyAnimals() {
+    g_nearby_sample = {};
+    // Keep the last scan timestamp across a mode transition so reentry cannot bypass the throttle.
+    g_nearby_last_ped = 0;
+    g_nearby_last_player = -1;
 }
 
 static story_cache::Identity ReadStoryIdentity() {
@@ -1071,8 +1149,16 @@ static void TickTelemetryOnce() {
         InterlockedExchange(&g_inTick, 0);
         return;
     } else {
-            float px = 0.0f, py = 0.0f, pz = 0.0f;
+            float px = NAN, py = NAN, pz = NAN;
             call_vec3_3(0xA86D5F069399F44DULL, (UINT64)playerPed, 1, 1, &px, &py, &pz); // GET_ENTITY_COORDS
+            if (!nearby::valid({px, py, pz})) {
+                // Missing or malformed native coordinates are not an observed origin.
+                PublishStorySnapshot("null");
+                InterlockedExchange(&g_inTick, 0);
+                return;
+            }
+            char nearby_json[1200];
+            NearbyAnimalsJson(nearby_json, sizeof(nearby_json), playerId, playerPed, {px, py, pz});
             float heading = call_float_1(0xC230DD956E2F5507ULL, (UINT64)playerPed);      // GET_ENTITY_HEADING
             int health = call_int_1(0x82368787EA73C0F7ULL, (UINT64)playerPed);           // GET_ENTITY_HEALTH
             int max_health = call_int_2(0x15D757606D170C3CULL, (UINT64)playerPed, 0);    // GET_ENTITY_MAX_HEALTH
@@ -1304,14 +1390,18 @@ static void TickTelemetryOnce() {
                 camp_upgrades_json,
                 trinkets_json
             );
+            if (payload_written > 0 && static_cast<size_t>(payload_written) < sizeof(local_buf)) {
+                nearby::append_sample(local_buf, sizeof(local_buf), static_cast<size_t>(payload_written), nearby_json);
+            }
     }
 
     const bool story = identity.matches(ReadStoryIdentity()) &&
         AllowStorySample(static_cast<UINT64>(playerId));
     const bool payload_complete = payload_written > 0 &&
         static_cast<size_t>(payload_written) < sizeof(local_buf);
-    PublishStorySnapshot(story && payload_complete ? local_buf : "null");
-    if (story && payload_complete) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    const bool accepted = story && payload_complete;
+    PublishStorySnapshot(accepted ? local_buf : "null");
+    if (accepted) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }
@@ -1405,6 +1495,9 @@ static void ScriptMain() {
     g_diagnostics_enabled = GetEnvironmentVariableA("RDR2_ENABLE_DIAGNOSTICS", diagnostics_flag,
         sizeof(diagnostics_flag)) == 1 && diagnostics_flag[0] == '1';
     if (g_diagnostics_enabled) ResolveGameFileVersion();
+    char nearby_flag[2]{};
+    g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
+        sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
     const HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
     if (!worker) {
         Rdr2McpRequestStop();
@@ -1443,6 +1536,9 @@ static bool ResolveScriptHook() {
     fn_nativePush64     = (fn_nativePush64_t)    GetProcAddress(hSH, "?nativePush64@@YAX_K@Z");
     fn_nativeCall       = (fn_nativeCall_t)      GetProcAddress(hSH, "?nativeCall@@YAPEA_KXZ");
     fn_getGlobalPtr     = (fn_getGlobalPtr_t)    GetProcAddress(hSH, "?getGlobalPtr@@YAPEA_KH@Z");
+
+    fn_worldGetAllPeds = reinterpret_cast<PedEnumerator>(
+        GetProcAddress(hSH, "?worldGetAllPeds@@YAHPEAHH@Z"));
 
     return (fn_scriptRegister && fn_scriptUnregister && fn_scriptWait &&
             fn_nativeInit && fn_nativePush64 && fn_nativeCall);
