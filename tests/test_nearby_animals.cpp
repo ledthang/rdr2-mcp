@@ -56,6 +56,24 @@ int main() {
     expect(sample.size == nearby::result_limit && sample.animals[0].species == 33);
     auto delayed = [&](int*, int) { now += nearby::budget_ms; return 0; };
     expect(!nearby::scan({0,0,0}, 1, now, delayed, inspect, mode, clock).available);
+    int observations = 0;
+    auto observe = [&](int handle) {
+        ++observations;
+        if (handle == 4) return 0;
+        return handle == 3 ? 1 : 9;
+    };
+    sample = nearby::scan({0,0,0}, 1, now, enumerate, inspect, mode, clock, observe);
+    expect(sample.available && observations == 2);
+    expect(sample.animals[0].compendium_observed == 0 && sample.animals[1].compendium_observed == 1);
+    sample = nearby::scan({0,0,0}, 1, now, full, all, mode, clock, observe);
+    expect(sample.animals[0].compendium_observed == -1 && observations == 2 + static_cast<int>(nearby::result_limit));
+    auto limited_observe = [&](int) { now += nearby::budget_ms; return 1; };
+    sample = nearby::scan({0,0,0}, 1, now, enumerate, inspect, mode, clock, limited_observe);
+    expect(sample.available && sample.animals[0].compendium_observed == 1 &&
+           sample.animals[1].compendium_observed == -1);
+    auto mode_loss = [&](int) { story = false; return 1; };
+    expect(!nearby::scan({0,0,0}, 1, now, enumerate, inspect, mode, clock, mode_loss).available);
+    story = true;
     const auto before = calls;
     story = false;
     expect(!nearby::scan({0,0,0}, 1, now, enumerate, inspect, mode, clock).available);

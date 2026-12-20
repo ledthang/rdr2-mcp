@@ -1,0 +1,7 @@
+# Nearby animal compendium observation
+
+This is not a compendium inventory or completion percentage. The existing opt-in nearby animal output in Story Mode may carry `compendium_observed` on a retained animal. `true`/`false` are raw observations from `COMPENDIUM_WAS_ANIMAL_OBSERVED(Ped)` and only used when `COMPENDIUM_GET_ENTRY_BY_PED_INDEX(ANIMALS, ped)` supplies a nonnegative signed index. `null` means absent, invalid, without a confirmed entry, or outside the sampler budget. No catalog entries or global progress are enumerated, no composite counters are called, and no ped handles are retained or exposed.
+
+The two fixed signatures are documented in [RDR3 native data](https://github.com/alloc8or/rdr3-nativedb-data/blob/master/natives.json) (`0x1CFA0219D8E1CF25`, `0x23B5E9C5160BC04F`). The [trainer's build-1491 notes](https://github.com/jonas-lundahl/rdr2-trainer/blob/b6ccd9b49dafe975fca0eb191e9dede1d2459116/docs/animal-compendium-lines.md) independently use these for the current loaded animal. No trainer code is imported.
+
+Live validation debt: compare an eligible local animal before and after study with the Story Mode compendium UI, verify unsupported/budget-limited rows stay unknown, and ensure mode loss or disabling nearby sampling removes the output. This is not proof of discoveries, tracked/killed/skinned counts, or completion.
