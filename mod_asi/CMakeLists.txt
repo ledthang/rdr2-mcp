@@ -28,3 +28,7 @@ target_link_libraries(${PROJECT_NAME}
     ws2_32
     user32
 )
+
+if(MSVC)
+    target_link_options(${PROJECT_NAME} PRIVATE /Brepro)
+endif()

@@ -1,4 +1,2 @@
-# Core requirements for RDR2-MCP server
-# Standard library is used for zero-dependency portability where possible!
-# Pillow is optional for advanced screenshot processing:
-pillow>=10.0.0
+# Runtime lock for CPython 3.12 on Windows x64. Update both version and wheel hash.
+Pillow==13.0.0 --hash=sha256:ff3fe9eb621fbb9db4c4be33ab946f6bac5f98ab50ca8d3260503653656c961b
