@@ -1,0 +1,90 @@
+{
+  "schema": 1,
+  "source_revision": "8ed25bec94a0c166733f7250a55b6d21284e7e2f",
+  "rows": [
+    {
+      "hash": "0x1A9FA880",
+      "model": "A_C_HORSE_TENNESSEEWALKER_MAHOGANYBAY",
+      "breed": "Tennessee Walker",
+      "coat": "Mahogany Bay",
+      "scope": "legacy_story"
+    },
+    {
+      "hash": "0x2405C422",
+      "model": "A_C_HORSE_APPALOOSA_FEWSPOTTED_PC",
+      "breed": "Appaloosa",
+      "coat": "Few Spot",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0x2A100154",
+      "model": "A_C_HORSE_ANDALUSIAN_PERLINO",
+      "breed": "Andalusian",
+      "coat": "Perlino",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0x2FD9844A",
+      "model": "A_C_HORSE_SHIRE_RAVENBLACK",
+      "breed": "Shire",
+      "coat": "Raven Black",
+      "scope": "legacy_story"
+    },
+    {
+      "hash": "0x3E85EE41",
+      "model": "A_C_HORSE_TENNESSEEWALKER_GOLDPALOMINO_PC",
+      "breed": "Tennessee Walker",
+      "coat": "Gold Palomino",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0x5DFCD1F9",
+      "model": "A_C_HORSE_ARABIAN_WARPEDBRINDLE_PC",
+      "breed": "Arabian",
+      "coat": "Warped Brindle",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0x8739A629",
+      "model": "A_C_HORSE_ARDENNES_IRONGREYROAN",
+      "breed": "Ardennes",
+      "coat": "Iron Grey Roan",
+      "scope": "legacy_story"
+    },
+    {
+      "hash": "0x88D6A59E",
+      "model": "A_C_HORSE_ARABIAN_BLACK",
+      "breed": "Arabian",
+      "coat": "Black",
+      "scope": "legacy_story"
+    },
+    {
+      "hash": "0xA52D4FC0",
+      "model": "A_C_HORSE_ARABIAN_REDCHESTNUT_PC",
+      "breed": "Arabian",
+      "coat": "Red Chestnut",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0xA5A0532E",
+      "model": "A_C_HORSE_KENTUCKYSADDLE_BUTTERMILKBUCKSKIN_PC",
+      "breed": "Kentucky Saddler",
+      "coat": "Buttermilk Buckskin",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0xC0A1CE3D",
+      "model": "A_C_HORSE_MORGAN_LIVERCHESTNUT_PC",
+      "breed": "Morgan",
+      "coat": "Liver Chestnut",
+      "scope": "story_pc_2019"
+    },
+    {
+      "hash": "0xC8DA3400",
+      "model": "A_C_HORSE_ARABIAN_WHITE",
+      "breed": "Arabian",
+      "coat": "White",
+      "scope": "legacy_story"
+    }
+  ]
+}

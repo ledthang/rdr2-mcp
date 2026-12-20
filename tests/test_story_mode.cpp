@@ -31,6 +31,20 @@ constexpr bool cache_regression() {
     return !arthur.matches(john) && !john.matches(other) && other.matches(other);
 }
 static_assert(cache_regression());
+constexpr bool diagnostic_transition_regression() {
+    story_cache::DiagnosticCadence cache;
+    const story_cache::Identity arthur{0, 100}, john{0, 200}, other{1, 200};
+    if (cache.track(arthur) || !cache.begin_probe(arthur, 0, 1000)) return false;
+    if (!cache.track(john) || cache.accepts(arthur) || !cache.accepts(john)) return false;
+    if (cache.begin_probe(john, 250, 1000) || !cache.begin_probe(john, 1000, 1000)) return false;
+    if (cache.accepts(other) || cache.accepts({})) return false;
+    cache.invalidate();
+    if (cache.accepts(john) || cache.track(john) || cache.begin_probe(john, 1999, 1000)) return false;
+    if (!cache.begin_probe(john, 2000, 1000)) return false;
+    if (!cache.track(other) || cache.begin_probe(other, 2000, 1000)) return false;
+    return cache.accepts(other) && !cache.accepts(john);
+}
+static_assert(diagnostic_transition_regression());
 int main() {
     char payload[768];
     int calls = 0;

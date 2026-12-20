@@ -11,7 +11,7 @@ import sys
 import threading
 from typing import Literal
 
-from pydantic import StrictInt
+from pydantic import StrictBool, StrictInt
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP, Image
@@ -154,6 +154,19 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
     if local or live_http:
         register_planning(server, call, permit_bookmarks=local)
 
+    if local and os.environ.get("RDR2_ENABLE_MCP_HISTORY") == "1":
+        register_history_summary(server)
+
+    if local and os.environ.get("RDR2_ENABLE_MCP_CHECKPOINTS") == "1":
+        from snapshot_store import SnapshotRecorder
+        if SnapshotRecorder.from_env().store is not None:
+            @server.tool(structured_output=False)
+            def rdr2_capture_checkpoint(label: str, confirm: StrictBool = False) -> str:
+                """Capture one accepted Story Mode sample; return its stored ID and portable label."""
+                if confirm is not True:
+                    return _text({"state": "confirmation_required"})
+                return call("rdr2_capture_checkpoint", label=label, confirm=confirm)
+
     if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
 
@@ -161,6 +174,23 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         register_screenshot(server)
 
     return server
+
+
+def register_history_summary(server: FastMCP):
+    from snapshot_store import SnapshotRecorder
+    from history_summary import compare_selected_history
+
+    # Config-only: constructing the recorder does not open or create its DB.
+    store = SnapshotRecorder.from_env().store
+    if store is None:
+        return
+
+    @server.tool(structured_output=False)
+    def rdr2_compare_history(before_id: StrictInt, after_id: StrictInt, warnings: bool = False,
+                            confirm: StrictBool = False) -> str:
+        """Compare two explicitly selected historical telemetry IDs. Never reads the current game or records data."""
+        return _text(compare_selected_history(store, before_id, after_id,
+                                              warnings=warnings, confirm=confirm))
 
 
 def register_planning(server: FastMCP, call, *, permit_bookmarks: bool):

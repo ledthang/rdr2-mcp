@@ -46,3 +46,15 @@ class TestNativeEntryPolicy(unittest.TestCase):
         self.assertIn("return;", origin)
         for coordinate in ("px", "py", "pz"):
             self.assertNotIn(coordinate + " = 0", origin)
+
+    def test_diagnostic_invalidation_precedes_new_identity_publication(self):
+        code = SOURCE.read_text(encoding="utf-8")
+        tick = code.split("static void TickTelemetryOnce()", 1)[1]
+        clear = tick.index('g_diagnostic_cache.track(identity)')
+        core = tick.index('PublishStorySnapshot(accepted ? local_buf')
+        probe = tick.index('SampleDiagnostics(identity)')
+        self.assertLess(clear, core)
+        self.assertLess(core, probe)
+        native = code.split("static void SampleDiagnostics(", 1)[1].split("static void ResetNearbyAnimals", 1)[0]
+        self.assertIn("g_diagnostic_cache.accepts(ReadStoryIdentity())", native)
+        self.assertIn('PublishDiagnosticSnapshot(accepted ? payload : "null");', native)

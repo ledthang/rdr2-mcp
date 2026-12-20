@@ -23,6 +23,7 @@
 #include "snapshot_store.h"
 #include "nearby_animals.h"
 #include "story_mode.h"
+#include "horse_identity.h"
 #include "story_cache.h"
 #include "horse_cargo.h"
 #include "satchel_count.h"
@@ -85,7 +86,7 @@ static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots
 static std::atomic<bool> g_diagnostics_enabled{false};
 static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
-static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
+static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
 static story_cache::Refresh g_story_sections;
@@ -1020,11 +1021,12 @@ static void PublishDiagnosticSnapshot(const char* payload) {
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
 }
 
-static void SampleDiagnostics(UINT64 player, uint32_t ped) {
+static story_cache::Identity ReadStoryIdentity();
+
+static void SampleDiagnostics(story_cache::Identity identity) {
     if (!g_diagnostics_enabled) return;
     const auto now = GetTickCount64();
-    if (g_last_diagnostic_sample && now - g_last_diagnostic_sample < diagnostics::interval_ms) return;
-    g_last_diagnostic_sample = now;
+    if (!g_diagnostic_cache.begin_probe(identity, now, diagnostics::interval_ms)) return;
     const auto invoke = [now](UINT64 hash, const UINT64* args, size_t count) {
         const auto start = GetTickCount64();
         if (start - now >= diagnostics::work_budget_ms) return diagnostics::Result{};
@@ -1037,8 +1039,12 @@ static void SampleDiagnostics(UINT64 player, uint32_t ped) {
     };
     char payload[diagnostics::capacity];
     const bool built = diagnostics::build(payload, sizeof(payload),
-        g_game_file_version_known ? g_game_file_version : nullptr, ped, invoke);
-    PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
+        g_game_file_version_known ? g_game_file_version : nullptr,
+        static_cast<uint32_t>(identity.ped), invoke);
+    const bool accepted = built && AllowStorySample(static_cast<UINT64>(identity.player)) &&
+        g_diagnostic_cache.accepts(ReadStoryIdentity());
+    if (!accepted) g_diagnostic_cache.invalidate();
+    PublishDiagnosticSnapshot(accepted ? payload : "null");
 }
 
 static void ResetNearbyAnimals();
@@ -1050,7 +1056,10 @@ static void PublishStorySnapshot(const char* payload) {
     if (!strcmp(payload, "null")) {
         g_story_sections.invalidate();
         ResetNearbyAnimals();
-        if (g_diagnostics_enabled) PublishDiagnosticSnapshot("null");
+        if (g_diagnostics_enabled) {
+            g_diagnostic_cache.invalidate();
+            PublishDiagnosticSnapshot("null");
+        }
     }
 }
 
@@ -1195,6 +1204,27 @@ static void TickTelemetryOnce() {
             int minutes = call_int_0(0x4E162231B823DBBFULL);                             // GET_CLOCK_MINUTES
             float temp_c = call_float_3f(0xB98B78C3768AF6E0ULL, px, py, pz);             // _GET_TEMPERATURE_AT_COORDS
 
+            // Fixed read-only native with documented Hash*, Hash*, float* outputs.
+            UINT64 weather_from_slot = 0, weather_to_slot = 0, weather_blend_slot = 0xBF800000ULL;
+            float weather_blend;
+            fn_nativeInit(0x0AC679B2342F14F2ULL);
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_from_slot));
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_to_slot));
+            fn_nativePush64(reinterpret_cast<UINT64>(&weather_blend_slot));
+            fn_nativeCall();
+            const uint32_t weather_from = static_cast<uint32_t>(weather_from_slot);
+            const uint32_t weather_to = static_cast<uint32_t>(weather_to_slot);
+            const uint32_t blend_bits = static_cast<uint32_t>(weather_blend_slot);
+            memcpy(&weather_blend, &blend_bits, sizeof(weather_blend));
+            char weather_json[112] = "null";
+            if (weather_from && weather_to && weather_blend >= 0.0f && weather_blend <= 1.0f) {
+                snprintf(weather_json, sizeof(weather_json),
+                         "{\"from_hash\":\"0x%08X\",\"to_hash\":\"0x%08X\",\"blend_to\":%.4f}",
+                         weather_from, weather_to, weather_blend);
+            }
+            const UINT64 effect_ped = static_cast<UINT64>(playerPed);
+            const auto drunk = ReadModeBool(0x50F124E6EF188B22ULL, &effect_ped);
+
             uint32_t state_hash = call_zone_at_coords(px, py, pz, 0);
             bool town_zone_read = false;
             uint32_t town_hash = call_zone_at_coords(px, py, pz, 1, &town_zone_read);
@@ -1205,20 +1235,25 @@ static void TickTelemetryOnce() {
             if (wp_active) {
                 call_vec3_0(0x29B30D07C3F7873BULL, &wpx, &wpy, &wpz);                    // _GET_WAYPOINT_COORDS
             }
-            // Horse telemetry
-            int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);         // IS_PED_ON_MOUNT
-            int mount = call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed);            // GET_MOUNT
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed);            // _GET_LAST_MOUNT
-            }
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId);             // GET_MOUNT_OWNED_BY_PLAYER
-            }
-
-            int has_horse = (mount && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) ? 1 : 0;
+            const int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);
+            const auto horse_selection = horse_identity::select(
+                on_mount == 1,
+                [&] { return call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed); },
+                [&] { return call_int_1(0x46FA0AE18F4C7FA9ULL, (UINT64)playerId); },
+                [&] { return call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId); },
+                [&] { return call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed); },
+                [&](int candidate) {
+                    return call_int_1(0xD42BD6EB2E0F1677ULL, static_cast<UINT64>(candidate)) == 1;
+                });
+            const int mount = horse_selection.handle;
+            const char* horse_source = horse_selection.source;
+            const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
             int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
             uint32_t h_model = 0;
+            char horse_stamina[32] = "null";
+            const char* horse_breed = "null";
+            const char* horse_coat = "null";
             if (has_horse) {
                 call_vec3_3(0xA86D5F069399F44DULL, (UINT64)mount, 1, 1, &hx, &hy, &hz);
                 float dx = px - hx, dy = py - hy, dz = pz - hz;
@@ -1229,6 +1264,22 @@ static void TickTelemetryOnce() {
                 h_stamina_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 1);
                 h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
+                fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
+                fn_nativePush64(static_cast<UINT64>(mount));
+                const auto stamina = horse_identity::normalized_stamina(fn_nativeCall());
+                if (stamina) snprintf(horse_stamina, sizeof(horse_stamina), "%.4f", *stamina);
+                switch (h_model) {
+                case static_cast<uint32_t>(-2026265047):
+                    horse_breed = "\"Ardennes\""; horse_coat = "\"Iron Grey Roan\""; break;
+                case static_cast<uint32_t>(-1999198818):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"Black\""; break;
+                case static_cast<uint32_t>(-925223936):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"White\""; break;
+                case 446670976u:
+                    horse_breed = "\"Tennessee Walker\""; horse_coat = "\"Mahogany Bay\""; break;
+                case 802784330u:
+                    horse_breed = "\"Shire\""; horse_coat = "\"Raven Black\""; break;
+                }
             }
 
             // Do not attribute last-mounted fallback cargo to the active horse.
@@ -1248,7 +1299,48 @@ static void TickTelemetryOnce() {
 
             // Active weapon
             uint32_t cur_weapon_hash = 0;
-            call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0);
+            const bool weapon_observed =
+                call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
+            char degradation_json[32] = "null";
+            char barrels_json[64] = "null";
+            if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
+                // Read the object from the same attachment point as the observed weapon.
+                const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
+                if (object > 0 && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)object) == 1) {
+                    fn_nativeInit(0x0D78E1097F89E637ULL); // GET_WEAPON_DEGRADATION
+                    fn_nativePush64((UINT64)object);
+                    const UINT64* raw = fn_nativeCall();
+                    if (raw) {
+                        const float value = unpack_float(raw[0]);
+                        if (value >= 0.0f && value <= 1.0f)
+                            snprintf(degradation_json, sizeof(degradation_json), "%.4f", (double)value);
+                    }
+                    // Narrow model-specific catalog; other weapons stay unknown.
+                    const char* barrel_short = nullptr;
+                    const char* barrel_long = nullptr;
+                    if (cur_weapon_hash == joaat("WEAPON_REVOLVER_CATTLEMAN")) {
+                        barrel_short = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_LONG";
+                    } else if (cur_weapon_hash == joaat("WEAPON_REVOLVER_SCHOFIELD")) {
+                        barrel_short = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_LONG";
+                    }
+                    if (barrel_short && barrel_long) {
+                        auto observe_barrel = [object](const char* component) {
+                            fn_nativeInit(0x76A18844E743BF91ULL); // HAS_WEAPON_GOT_WEAPON_COMPONENT
+                            fn_nativePush64((UINT64)object);
+                            fn_nativePush64((UINT64)joaat(component));
+                            const UINT64* raw = fn_nativeCall();
+                            if (!raw || (uint32_t)raw[0] > 1) return "null";
+                            return (uint32_t)raw[0] ? "true" : "false";
+                        };
+                        const char* short_value = observe_barrel(barrel_short);
+                        const char* long_value = observe_barrel(barrel_long);
+                        snprintf(barrels_json, sizeof(barrels_json),
+                                 "{\"short\":%s,\"long\":%s}", short_value, long_value);
+                    }
+                }
+            }
             const char* cur_wep_name = LookupWeaponName(cur_weapon_hash);
             char cur_wep_buf[64];
             if (cur_wep_name) {
@@ -1262,17 +1354,53 @@ static void TickTelemetryOnce() {
             int wpos = snprintf(weapons_json, sizeof(weapons_json), "[");
             size_t wep_count = sizeof(WEAPONS_TABLE) / sizeof(WEAPONS_TABLE[0]);
             int first_w = 1;
-            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 128; ++i) {
+            unsigned ammo_type_reads = 0;
+            uint32_t pool_types[8]{};
+            unsigned pool_count = 0;
+            char ammo_pools_json[384] = "{";
+            size_t pool_pos = 1;
+            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 192; ++i) {
                 int has_w = call_int_4(0x8DECB02F88F428BCULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash, 0, 0);
                 if (has_w) {
                     int ammo = call_int_2(0x015A522136D7F951ULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash);
+                    char pool_json[16] = "null";
+                    if (ammo_type_reads < 8) {
+                        ++ammo_type_reads;
+                        fn_nativeInit(0x7FEAD38B326B9F74ULL); // GET_PED_AMMO_TYPE_FROM_WEAPON
+                        fn_nativePush64((UINT64)playerPed);
+                        fn_nativePush64((UINT64)WEAPONS_TABLE[i].hash);
+                        const UINT64* raw = fn_nativeCall();
+                        const uint32_t type = raw ? (uint32_t)raw[0] : 0;
+                        if (type) {
+                            snprintf(pool_json, sizeof(pool_json), "\"0x%08X\"", type);
+                            unsigned i_pool = 0;
+                            while (i_pool < pool_count && pool_types[i_pool] != type) ++i_pool;
+                            if (i_pool == pool_count) {
+                                pool_types[pool_count++] = type;
+                                fn_nativeInit(0x39D22031557946C1ULL); // GET_PED_AMMO_BY_TYPE
+                                fn_nativePush64((UINT64)playerPed);
+                                fn_nativePush64((UINT64)type);
+                                const UINT64* amount_raw = fn_nativeCall();
+                                const int amount = amount_raw ? (int32_t)amount_raw[0] : -1;
+                                char value[16] = "null";
+                                if (amount >= 0) snprintf(value, sizeof(value), "%d", amount);
+                                const int n = snprintf(ammo_pools_json + pool_pos,
+                                    sizeof(ammo_pools_json) - pool_pos,
+                                    "%s\"0x%08X\":%s", pool_pos == 1 ? "" : ",", type, value);
+                                if (n > 0 && (size_t)n < sizeof(ammo_pools_json) - pool_pos - 1)
+                                    pool_pos += (size_t)n;
+                            }
+                        }
+                    }
                     wpos += snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos,
-                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d}",
-                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo);
+                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d,\"ammo_pool_hash\":%s}",
+                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo, pool_json);
                     first_w = 0;
                 }
             }
             snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos, "]");
+
+            snprintf(ammo_pools_json + pool_pos, sizeof(ammo_pools_json) - pool_pos, "}");
 
             // Arrow ammo breakdown
             char arrows_json[512];
@@ -1342,13 +1470,21 @@ static void TickTelemetryOnce() {
                 "    \"wanted_level\": %d,\n"
                 "    \"active_weapon\": \"%s\",\n"
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
+                "    \"active_weapon_degradation\": %s,\n"
+                "    \"active_weapon_barrels\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
+                "    \"ammo_pools\": %s,\n"
                 "    \"arrows\": %s,\n"
                 "    \"inventory\": %s\n"
                 "  },\n"
                 "  \"horse\": {\n"
                 "    \"active\": %s,\n"
+                "    \"selection\": \"%s\",\n"
+                "    \"custom_name\": null,\n"
+                "    \"breed\": %s,\n"
+                "    \"coat\": %s,\n"
+                "    \"stamina_fraction\": %s,\n"
                 "    \"on_mount\": %s,\n"
                 "    \"model_hash\": \"0x%08X\",\n"
                 "    \"coords\": {\"x\": %.2f, \"y\": %.2f, \"z\": %.2f},\n"
@@ -1364,6 +1500,8 @@ static void TickTelemetryOnce() {
                 "    \"mission_flag\": %s,\n"
                 "    \"time\": \"%02d:%02d\",\n"
                 "    \"temperature_c\": %.1f,\n"
+                "    \"weather_transition\": %s,\n"
+                "    \"player_drunk\": %s,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
                 "    \"town_hash\": \"0x%08X\",\n"
                 "    \"town_zone_read\": %s,\n"
@@ -1382,12 +1520,13 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash,
+                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
                 inv_id,
-                weapons_json,
+                weapons_json, ammo_pools_json,
                 arrows_json,
                 inv_json,
                 has_horse ? "true" : "false",
+                horse_source, horse_breed, horse_coat, horse_stamina,
                 on_mount ? "true" : "false",
                 h_model,
                 hx, hy, hz,
@@ -1398,6 +1537,8 @@ static void TickTelemetryOnce() {
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
+                weather_json,
+                drunk == NativeBool::Yes ? "true" : drunk == NativeBool::No ? "false" : "null",
                 state_hash, town_hash, town_zone_read ? "true" : "false", district_hash,
                 wp_active ? "true" : "false",
                 wpx, wpy,
@@ -1415,8 +1556,11 @@ static void TickTelemetryOnce() {
     const bool payload_complete = payload_written > 0 &&
         static_cast<size_t>(payload_written) < sizeof(local_buf);
     const bool accepted = story && payload_complete;
+    // Clear diagnostics from the old player/ped before making new core data visible.
+    if (accepted && g_diagnostics_enabled && g_diagnostic_cache.track(identity))
+        PublishDiagnosticSnapshot("null");
     PublishStorySnapshot(accepted ? local_buf : "null");
-    if (accepted) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    if (accepted) SampleDiagnostics(identity);
 
     InterlockedExchange(&g_inTick, 0);
 }
