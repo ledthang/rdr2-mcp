@@ -14,10 +14,10 @@ with it installed. The offline encyclopedia needs no game or ASI.
    Only then extract the inner package. The checksum checks consistency with
    that run; it is not a separate publisher signature.
    For a source build, use the README's CMake build from the same commit.
-2. In the extracted package or checkout, use Python 3.12 x64:
+2. In the extracted package or checkout, use a Python x64 version compatible with the locked wheels (Python 3.14 was used in live deployment):
 
    ```powershell
-   py -3.12 -m venv .venv
+   py -3.14 -m venv .venv
    .\.venv\Scripts\python.exe -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt
    ```
 
@@ -31,7 +31,7 @@ with it installed. The offline encyclopedia needs no game or ASI.
    process launcher or secret manager if preferred.
 
    ```powershell
-   $token = py -3.12 -c "import secrets; print(secrets.token_hex(32))"
+   $token = py -3.14 -c "import secrets; print(secrets.token_hex(32))"
    if ($token -cnotmatch '^[0-9a-f]{64}$') { throw 'Failed to generate bridge token' }
    [Environment]::SetEnvironmentVariable('RDR2_BRIDGE_TOKEN', $token, 'User')
    $env:RDR2_BRIDGE_TOKEN = $token
@@ -71,7 +71,7 @@ with it installed. The offline encyclopedia needs no game or ASI.
 
 The previously smoke-tested MCPHub 1.4.0 integration is **offline only**, on the same
 host and network namespace as the FastMCP process. Live HTTP is an additional opt-in;
-its real-game acceptance is pending. Keep both listeners
+live telemetry and screenshots were verified through MCPHub 1.3.13 on 2026-12-20. Hub OAuth Inspector validation remains unresolved; this is not a claim of hub authorization acceptance. Keep both listeners
 private. If MCPHub is in a container on a different network namespace, its
 loopback does not reach the host. Do not expose the native bridge. Prefer the private tunnel described below. Use a same-namespace test instead.
 
@@ -79,7 +79,7 @@ Start the Python HTTP server with a fresh, distinct token (never the native
 bridge or GPS token):
 
 ```powershell
-$env:RDR2_MCP_HTTP_TOKEN = py -3.12 -c "import secrets; print(secrets.token_hex(32))"
+$env:RDR2_MCP_HTTP_TOKEN = py -3.14 -c "import secrets; print(secrets.token_hex(32))"
 .\.venv\Scripts\python.exe mcp_server\server.py --transport streamable-http --port 8765
 ```
 
@@ -136,8 +136,8 @@ require explicit tunnel placement; no firewall opening is required.
 - Enable GPS locally and verify the route on the map; check expiry and old epoch
   rejection. Enable screenshots separately and confirm the visible game renders;
   test minimized/background and unavailable capture without exposing the desktop.
-- Verify live MCPHub initialization, read-only tool list, bearer rejection,
-  screenshot opt-in and absence of GPS/input. No real-game result is assumed.
+- Verify live MCPHub initialization, default read-only tool list, bearer rejection,
+  screenshot and GPS opt-in, and absence of arbitrary input. No real-game result is assumed.
 
 ## Roll back
 
