@@ -66,7 +66,9 @@ if(BUILD_TESTING AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
     set_target_properties(fake_scripthook PROPERTIES PREFIX "" OUTPUT_NAME "ScriptHookRDR2")
     add_executable(native_lifecycle_test ../tests/test_native_lifecycle.cpp)
     target_link_libraries(native_lifecycle_test PRIVATE ws2_32)
-    foreach(variant no-hook before-callback invalid-token port-in-use slow-client-stop)
+    foreach(variant no-hook before-callback invalid-token port-in-use slow-client-stop
+                    stop-before-callback stop-during-startup waypoint-port-in-use
+                    invalid-waypoint-token process-exit)
         add_test(NAME native_lifecycle_${variant}
             COMMAND native_lifecycle_test ${variant}
             "$<TARGET_FILE:fake_scripthook>" "$<TARGET_FILE:${PROJECT_NAME}>")
