@@ -104,7 +104,7 @@ On the Windows gaming PC, with the matching ASI and bridge token configured,
 start the same command above with `--live-http`. Keep the three bridge, HTTP and
 (optional) GPS credentials distinct. For screenshots, set
 `$env:RDR2_ENABLE_SCREENSHOTS = "1"` and add `--http-screenshots`.
-The server and ASI default to loopback; GPS is never exposed over HTTP.
+The server and ASI default to loopback; GPS is disabled over HTTP by default. Explicitly add `--http-waypoints` to `--live-http` with `RDR2_ENABLE_WAYPOINTS=1` and a separate valid `RDR2_WAYPOINT_TOKEN` configured for both the game and Python process. Confirm each route submission; poll status rather than replaying an ambiguous request. The native GPS socket remains loopback-only.
 
 For a trusted private LAN only, the Python endpoint can explicitly bind using
 `--host 10.6.10.106 --allowed-host 10.6.10.106` (replace with your gaming PC IP).

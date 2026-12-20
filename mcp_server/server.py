@@ -28,7 +28,7 @@ def _text(result: dict) -> str:
 
 
 def build_server(*, local: bool, port: int, live_http: bool = False, http_screenshots: bool = False,
-                 host: str = "127.0.0.1", allowed_hosts: tuple[str, ...] = ()) -> FastMCP:
+                 host: str = "127.0.0.1", allowed_hosts: tuple[str, ...] = (), http_waypoints: bool = False) -> FastMCP:
     server = FastMCP(
         "rdr2-mcp", host=host, port=port, streamable_http_path="/mcp",
         stateless_http=True, json_response=True, max_request_body_size=16384,
@@ -100,7 +100,7 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         """Return the advisory mission flag; title and objective are unavailable."""
         return call("rdr2_mission_state")
 
-    if local:
+    if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
 
     if sys.platform == "win32" and os.environ.get("RDR2_ENABLE_SCREENSHOTS") == "1" and (local or http_screenshots):
@@ -205,14 +205,21 @@ def main():
     parser.add_argument("--allowed-host", action="append", default=[], help="Explicit private IPv4 HTTP Host, without port")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--live-http", action="store_true", help="Opt in to read-only live telemetry over authenticated loopback HTTP")
+    parser.add_argument("--http-waypoints", action="store_true", help="Allow confirmed Story Mode GPS requests over authenticated live HTTP")
     parser.add_argument("--http-screenshots", action="store_true", help="Allow confirmed game screenshots over live HTTP")
     args = parser.parse_args()
+    if args.http_waypoints and not args.live_http:
+        parser.error("--http-waypoints requires --live-http")
     if args.http_screenshots and not args.live_http:
         parser.error("--http-screenshots requires --live-http")
     if args.live_http and (args.transport != "streamable-http" or sys.platform != "win32"):
         parser.error("--live-http requires Windows and streamable-http")
     if args.live_http and re.fullmatch(r"[0-9a-f]{64}", os.environ.get("RDR2_BRIDGE_TOKEN", "")) is None:
         parser.error("--live-http requires RDR2_BRIDGE_TOKEN")
+    if args.http_waypoints:
+        from waypoint_control import token as waypoint_token
+        if not waypoint_token():
+            parser.error("--http-waypoints requires enabled GPS and valid separate credentials")
     if not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
     local = args.transport == "stdio"
@@ -230,7 +237,7 @@ def main():
             parser.error("HTTP requires RDR2_MCP_HTTP_TOKEN (64 lowercase hex characters)")
         if token in (os.environ.get("RDR2_BRIDGE_TOKEN"), os.environ.get("RDR2_WAYPOINT_TOKEN")):
             parser.error("Use distinct bearer tokens for MCP, native bridge and waypoint control")
-        server = build_server(local=False, port=args.port, live_http=args.live_http, http_screenshots=args.http_screenshots, host=args.host, allowed_hosts=allowed_hosts)
+        server = build_server(local=False, port=args.port, live_http=args.live_http, http_screenshots=args.http_screenshots, host=args.host, allowed_hosts=allowed_hosts, http_waypoints=args.http_waypoints)
         uvicorn.run(
             RequireLocalBearer(server.streamable_http_app(), token),
             host=args.host, port=args.port, proxy_headers=False, access_log=False,

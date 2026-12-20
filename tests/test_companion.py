@@ -74,3 +74,15 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
                     "rdr2_inventory_changes", "rdr2_mission_state"}
         self.assertEqual(names(await live.list_tools()), expected)
         self.assertEqual(names(await capture.list_tools()), expected | {"rdr2_screenshot"})
+
+    async def test_http_waypoints_explicit_opt_in(self):
+        import waypoint_control
+        with patch.object(server.sys, "platform", "win32"), patch.object(waypoint_control, "token", return_value="a" * 64):
+            off = server.build_server(local=False, port=8765, live_http=True)
+            on = server.build_server(local=False, port=8765, live_http=True, http_waypoints=True)
+            offline = server.build_server(local=False, port=8765, http_waypoints=True)
+        names = lambda tools: {t.name for t in tools}
+        gps = {"rdr2_waypoint_session", "rdr2_waypoint_submit", "rdr2_waypoint_status"}
+        self.assertFalse(names(await off.list_tools()) & gps)
+        self.assertFalse(names(await offline.list_tools()) & gps)
+        self.assertEqual(names(await on.list_tools()) - names(await off.list_tools()), gps)
