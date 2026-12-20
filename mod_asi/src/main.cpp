@@ -1135,6 +1135,10 @@ static void TickTelemetryOnce() {
             size_t wep_count = sizeof(WEAPONS_TABLE) / sizeof(WEAPONS_TABLE[0]);
             int first_w = 1;
             unsigned ammo_type_reads = 0;
+            uint32_t pool_types[8]{};
+            unsigned pool_count = 0;
+            char ammo_pools_json[384] = "{";
+            size_t pool_pos = 1;
             for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 192; ++i) {
                 int has_w = call_int_4(0x8DECB02F88F428BCULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash, 0, 0);
                 if (has_w) {
@@ -1146,8 +1150,27 @@ static void TickTelemetryOnce() {
                         fn_nativePush64((UINT64)playerPed);
                         fn_nativePush64((UINT64)WEAPONS_TABLE[i].hash);
                         const UINT64* raw = fn_nativeCall();
-                        if (raw && (uint32_t)raw[0])
-                            snprintf(pool_json, sizeof(pool_json), "\"0x%08X\"", (uint32_t)raw[0]);
+                        const uint32_t type = raw ? (uint32_t)raw[0] : 0;
+                        if (type) {
+                            snprintf(pool_json, sizeof(pool_json), "\"0x%08X\"", type);
+                            unsigned i_pool = 0;
+                            while (i_pool < pool_count && pool_types[i_pool] != type) ++i_pool;
+                            if (i_pool == pool_count) {
+                                pool_types[pool_count++] = type;
+                                fn_nativeInit(0x39D22031557946C1ULL); // GET_PED_AMMO_BY_TYPE
+                                fn_nativePush64((UINT64)playerPed);
+                                fn_nativePush64((UINT64)type);
+                                const UINT64* amount_raw = fn_nativeCall();
+                                const int amount = amount_raw ? (int32_t)amount_raw[0] : -1;
+                                char value[16] = "null";
+                                if (amount >= 0) snprintf(value, sizeof(value), "%d", amount);
+                                const int n = snprintf(ammo_pools_json + pool_pos,
+                                    sizeof(ammo_pools_json) - pool_pos,
+                                    "%s\"0x%08X\":%s", pool_pos == 1 ? "" : ",", type, value);
+                                if (n > 0 && (size_t)n < sizeof(ammo_pools_json) - pool_pos - 1)
+                                    pool_pos += (size_t)n;
+                            }
+                        }
                     }
                     wpos += snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos,
                                      "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d,\"ammo_pool_hash\":%s}",
@@ -1156,6 +1179,8 @@ static void TickTelemetryOnce() {
                 }
             }
             snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos, "]");
+
+            snprintf(ammo_pools_json + pool_pos, sizeof(ammo_pools_json) - pool_pos, "}");
 
             // Arrow ammo breakdown
             char arrows_json[512];
@@ -1221,6 +1246,7 @@ static void TickTelemetryOnce() {
                 "    \"active_weapon_degradation\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
+                "    \"ammo_pools\": %s,\n"
                 "    \"arrows\": %s,\n"
                 "    \"inventory\": %s\n"
                 "  },\n"
@@ -1259,7 +1285,7 @@ static void TickTelemetryOnce() {
                 bounty_cents, wanted_level,
                 cur_wep_buf, cur_weapon_hash, degradation_json,
                 inv_id,
-                weapons_json,
+                weapons_json, ammo_pools_json,
                 arrows_json,
                 inv_json,
                 has_horse ? "true" : "false",
