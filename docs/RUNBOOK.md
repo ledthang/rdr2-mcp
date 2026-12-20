@@ -152,3 +152,66 @@ require explicit tunnel placement; no firewall opening is required.
    then restart affected parent processes. Rotate a token if it was exposed.
 4. Verify that the removed tools are no longer exposed; if rolling back to an
    earlier build, repeat the Story Mode-only checks with matching files.
+
+
+## Opt-in native diagnostics
+
+Temporary developer capture for issues #35–#49; disabled by default. It does not
+alter the game, enumerate memory, invoke caller-selected natives, persist data,
+or add fields to normal `rdr2_status`.
+
+1. With RDR2 fully stopped, configure `RDR2_ENABLE_DIAGNOSTICS=1` in the **game
+   process environment** before launch, alongside the existing
+   `RDR2_BRIDGE_TOKEN`. The ASI reads the flag once when ScriptMain starts.
+2. Restart Python with the existing `--transport streamable-http --live-http`
+   and authentication/Host configuration, plus `--http-diagnostics`.
+   This extra flag is not supported on offline HTTP or stdio.
+3. In Story Mode, call `rdr2_diagnostics(confirm=true)`. A separate
+   authenticated local GET `/diagnostics` on port 28999 returns the same
+   version-2 envelope, but with an independent sequence stream and a shared
+   producer ID. Do not treat diagnostic sequence numbers as status sequences.
+4. Capture Horseman I / Master Hunter II and the Indian Tobacco satchel count
+   from the game UI, plus the diagnostic snapshot, then repeat after changing
+   one value at a time. Keep capture timestamps, game build, and producer ID
+   with the fixture. Never copy headers, tokens, or environment dumps.
+5. Remove the flag and remove `--http-diagnostics`, then restart game and
+   server when finished.
+
+The game version is read from executable file-version metadata (null when
+unavailable). Each fixed probe reports its native hash, typed inputs, low
+32-bit raw return slot, typed result, validity and elapsed milliseconds.
+A genuine returned zero differs from a null result; invalid booleans are not
+coerced to true, negative integer returns remain visible as raw unsigned bits,
+and unavailable/skipped calls are null. Inventory count is attempted only if
+the local player's inventory ID is the documented Story Mode inventory (1).
+Validity is a representation/argument check, **not** proof of correct gameplay
+semantics, native availability or challenge scope. In particular, the
+achievement progress/complete natives may not reflect Story Mode challenge UI.
+The challenge goal identifiers are the existing project's candidate hashes.
+
+At most twelve read-only probe calls start per sample, no more than once per
+second. After a soft 10 ms budget, remaining calls are skipped; a single native
+call already in progress cannot be preempted. The diagnostic payload is limited
+to 8 KiB and excludes free-form strings, paths, secrets, pointers and arbitrary
+requests. Native work stays on ScriptMain with existing Story Mode checks before
+and after sampling. Unverified mode clears the sample; stale, mismatched PID,
+unknown schema and malformed snapshots are rejected by the MCP reader.
+
+Signature and item ID references (data references only, no copied third-party
+implementation):
+- [RDR2Mods STATS native list](https://www.rdr2mods.com/nativedb/index/_namespace64/):
+  ranks completed/max (Hash → int), goal active (Hash, Hash → BOOL).
+- [RRDR STATS native signatures](https://noloxoyt.github.io/RRDR2/stats.html):
+  achievement progress (Hash, Hash → int), achievement complete
+  (Hash, Hash → BOOL); not a verified Story Mode count API.
+- [Inventory ID from ped](https://www.rdr2mods.com/nativedb/index/_namespace32/_0x13d234a2a3f66e63/)
+  and [Story Mode inventory enum](https://noloxoyt.github.io/RRDR2/n/inventory/_INVENTORY_GET_INVENTORY_ID_FROM_PED.html):
+  Ped → int.
+- [Inventory count](https://www.rdr2mods.com/nativedb/index/_namespace32/_count_inventory_items-r1889/)
+  and [typed signature](https://noloxoyt.github.io/RRDR2/n/inventory/_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID.html):
+  int, Hash, BOOL → int; use false for p2.
+- [Indian Tobacco item hash](https://github.com/femga/rdr3_discoveries/blob/master/useful_info_from_rpfs/textures/inventory_items/README.md):
+  CONSUMABLE_HERB_INDIAN_TOBACCO (signed hash -597058368).
+
+Actual game/UI alignment remains a live validation debt; passing offline
+tests does not prove the raw values track UI changes.
