@@ -15,6 +15,7 @@
 #include <math.h>
 #include "bridge_http.h"
 #include "snapshot_store.h"
+#include "story_mode.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -667,7 +668,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
         reason = "OK";
         const auto snapshot = g_snapshots.read();
         snprintf(body, sizeof(body),
-            "{\"schema_version\":1,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+            "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
             "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
             static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
             snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
@@ -763,16 +764,45 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
     return 0;
 }
 
+// SDK native signatures: alloc8or/rdr3-nativedb-data, NETWORK and PLAYER.
+static NativeBool ReadModeBool(UINT64 hash, const UINT64* arg = nullptr) {
+    fn_nativeInit(hash);
+    if (arg) fn_nativePush64(*arg);
+    const UINT64* value = fn_nativeCall();
+    return value ? checked_bool(static_cast<unsigned int>(value[0])) : NativeBool::Unknown;
+}
+
+static bool AllowStorySample(UINT64 player) {
+    // The caller is ScriptHook's registered callback. Any active or unknown
+    // network state denies telemetry; a positively active local player is required.
+    const auto active = ReadModeBool(0xD83C2B94E7508980ULL); // NETWORK_IS_SESSION_ACTIVE
+    const auto in_session = ReadModeBool(0xCA97246103B63917ULL); // NETWORK_IS_IN_SESSION
+    const auto network_game = ReadModeBool(0x10FAB35428CCC9D7ULL); // NETWORK_IS_GAME_IN_PROGRESS
+    const auto playing = ReadModeBool(0xBFFB35986CAAE58CULL, &player); // IS_PLAYER_PLAYING
+    return allow_story_sample(active, in_session, network_game, playing);
+}
+
+static void PublishStorySnapshot(const char* payload) {
+    const auto stamp = CaptureFileTime();
+    g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, stamp);
+}
+
 static void TickTelemetryOnce() {
     if (InterlockedCompareExchange(&g_inTick, 1, 0) != 0) return;
 
     int playerId = call_int_0(0x217E9DC48139933DULL);      // PLAYER::PLAYER_ID
+    if (playerId < 0 || !AllowStorySample(static_cast<UINT64>(playerId))) {
+        PublishStorySnapshot("null");
+        InterlockedExchange(&g_inTick, 0);
+        return;
+    }
     int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
 
     static char local_buf[SNAPSHOT_CAPACITY];
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
-        snprintf(local_buf, sizeof(local_buf),
-                 "{\"bridge_active\":true,\"in_game\":false,\"message\":\"Player ped not active yet (loading/menu)\"}");
+        PublishStorySnapshot("null");
+        InterlockedExchange(&g_inTick, 0);
+        return;
     } else {
             float px = 0.0f, py = 0.0f, pz = 0.0f;
             call_vec3_3(0xA86D5F069399F44DULL, (UINT64)playerPed, 1, 1, &px, &py, &pz); // GET_ENTITY_COORDS
@@ -977,8 +1007,7 @@ static void TickTelemetryOnce() {
             );
     }
 
-    const auto stamp = CaptureFileTime();
-    g_snapshots.publish(local_buf, (stamp - 116444736000000000ULL) / 10000, stamp);
+    PublishStorySnapshot(AllowStorySample(static_cast<UINT64>(playerId)) ? local_buf : "null");
 
     InterlockedExchange(&g_inTick, 0);
 }

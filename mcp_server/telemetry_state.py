@@ -4,7 +4,7 @@ import copy
 import re
 import time
 
-VERSION = 1
+VERSION = 2
 POLL_INTERVAL = 0.25
 STALE_SECONDS = 2.0
 MAX_FUTURE_MS = 1000
@@ -54,7 +54,7 @@ class TelemetryReader:
         if seq == 0 and captured == 0 and data is None:
             self._invalidate("starting")
             return
-        if seq == 0 or captured == 0 or not isinstance(data, dict):
+        if seq == 0 or captured == 0 or (data is not None and not isinstance(data, dict)):
             self._invalidate("invalid")
             return
         age_ms = self._unix_ms() - captured
@@ -68,6 +68,10 @@ class TelemetryReader:
         same_producer = last is not None and last[0] == producer
         if same_producer and (seq < last[1] or (seq == last[1] and captured != last[2])):
             self._invalidate("invalid")
+            return
+        if data is None:
+            self._last_seen = (producer, seq, captured)
+            self._invalidate("unverified_mode")
             return
         same_snapshot = same_producer and seq == last[1]
         if same_snapshot:

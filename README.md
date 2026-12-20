@@ -134,9 +134,13 @@ a LAN or the internet.
 Use the matching ASI and Python server together. The native status payload includes
 schema version, producer instance, sample sequence and capture time. `rdr2_status`
 reports `telemetry_health.state` as `starting`, `connected`, `stale`, `disconnected`,
+`unverified_mode`,
 `invalid` or `incompatible`. Stale or disconnected data is never returned as live.
 Polling is demand-driven and limited to one request every 250 ms per MCP server.
 A fresh sample after a disconnect or producer restart is marked as reconnected.
+The supported ScriptHook callback publishes no game data unless the active-player
+and inactive-network checks all succeed. Missing or ambiguous results deny telemetry.
+Waypoint and input writes remain disabled. This is not support for Red Dead Online.
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
 `mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves the required `ScriptHookRDR2.dll` exports at runtime. The listener starts only when ScriptHook invokes the registered script callback. If the required exports are missing, no native telemetry listener starts; there is no executable-patching fallback.
