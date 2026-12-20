@@ -123,7 +123,12 @@ require explicit tunnel placement; no firewall opening is required.
 
 ## Real-game acceptance checklist (not covered by CI)
 
-- Start/exit the game twice; verify listener cleanup and a new producer ID.
+- Start/exit the game twice; verify listener cleanup (both loopback ports
+  28999 and, when enabled, 29000) and a new producer ID. In an offline test
+  environment with RDR2 stopped, reserve 28999 before starting Story Mode;
+  expect no bridge listener or GPS; release it and restart the game. Reserve
+  29000 instead and verify telemetry still works. Repeat restart with neither
+  port reserved. CI covers these paths with a fake SDK, not real ScriptHook.
   Verify menu/loading states deny live data; do not launch Online.
 - Compare health/core/rank, horse, weapon ammo, money, and challenge values
   with the UI. Record game build, save/chapter, expected value and actual value.
@@ -145,6 +150,13 @@ require explicit tunnel placement; no firewall opening is required.
    before replacing or removing the ASI. Once activated, the bridge remains
    loaded until the game exits; hot reload is unsupported. A cooperative stop
    can close its listeners inside the process, but does not unload the ASI.
+   The in-process integration stop export is one-way: ScriptMain requests both
+   workers to stop and polls their thread handles with a 1.5 s drain budget,
+   yielding to ScriptHook between checks. No thread is forcibly terminated; if
+   Windows delays cleanup past the budget, the pinned ASI and its state remain
+   valid until process exit. Missing/invalid telemetry token or occupied
+   telemetry port fail startup closed. Optional GPS token/port failures leave
+   telemetry available. Always restart the game to recover or replace the ASI.
 2. Remove `RDR2_MCP_Bridge.asi` or restore the known-good ASI with its matching
    Python server. Leave unrelated mods and the loader alone.
 3. Remove the MCP client entry and MCPHub upstream if no longer used. Revoke
