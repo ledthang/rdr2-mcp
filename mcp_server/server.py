@@ -66,6 +66,23 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         return call("rdr2_player_state")
 
     @server.tool(structured_output=False)
+    def rdr2_get_current_location(category: str = "all", radius_m: float = 20000, limit: int = 5,
+                                  chapter: int | None = None, allow_spoilers: bool = False) -> str:
+        """Read current native player XYZ, heading, zones, freshness and nearby static location candidates."""
+        return call("rdr2_get_current_location", category=category, radius_m=radius_m, limit=limit,
+                    chapter=chapter, allow_spoilers=allow_spoilers)
+
+    @server.tool(structured_output=False)
+    def rdr2_capture_location_anchor(marker_id: str, source_revision: str, map_x: float, map_y: float,
+                                    standing_at: Literal["marker_center", "entrance", "other"],
+                                    role: Literal["train", "holdout"] = "train", confirm: bool = False) -> str:
+        """With explicit player confirmation, return one portable calibration sample. No automatic GPS or storage."""
+        if confirm is not True:
+            return _text({"state": "confirmation_required"})
+        return call("rdr2_capture_location_anchor", marker_id=marker_id, source_revision=source_revision,
+                    map_x=map_x, map_y=map_y, standing_at=standing_at, role=role, confirm=confirm)
+
+    @server.tool(structured_output=False)
     def rdr2_horse_state() -> str:
         """Get active horse telemetry."""
         return call("rdr2_horse_state")
