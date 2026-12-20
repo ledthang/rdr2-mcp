@@ -20,6 +20,10 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
     if name == "rdr2_status":
         return bridge.get_full_status()
 
+    elif name == "rdr2_context":
+        from context_snapshot import build_context
+        return build_context(bridge.get_full_status())
+
     elif name == "rdr2_inventory_changes":
         status = bridge.get_full_status()
         return status.get("inventory_changes", {"state": "unavailable", "changes": [], "coverage": "catalog_only"})
