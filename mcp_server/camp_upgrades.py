@@ -112,6 +112,13 @@ CAMP_UPGRADE_CATALOG: Dict[str, Dict[str, Any]] = {
 
 def format_camp_upgrades(raw_camp: Dict[str, Any]) -> Dict[str, Any]:
     """Enrich raw native camp upgrade levels with names, prices, and remaining cost."""
+    if raw_camp.get("available") is not True or any(
+        not isinstance(raw_camp.get(key), dict) or
+        type(raw_camp[key].get("raw")) is not int or
+        not 1 <= raw_camp[key]["raw"] <= meta["max_level"] + 1
+        for key, meta in CAMP_UPGRADE_CATALOG.items()
+    ):
+        return {"available": False, "note": "Camp globals unavailable or outside expected range; no cost or level inferred."}
     total_purchased = 0
     total_possible = 0
     remaining_cost = 0

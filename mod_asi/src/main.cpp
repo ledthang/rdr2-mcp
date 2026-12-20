@@ -138,7 +138,7 @@ static int call_int_3(UINT64 hash, UINT64 a0, UINT64 a1, UINT64 a2) {
     fn_nativePush64(a1);
     fn_nativePush64(a2);
     UINT64* r = fn_nativeCall();
-    return r ? (int)(int64_t)r[0] : 0;
+    return r ? (int)(int64_t)r[0] : -1;
 }
 
 static int call_int_4(UINT64 hash, UINT64 a0, UINT64 a1, UINT64 a2, UINT64 a3) {
@@ -466,6 +466,11 @@ static int ReadGlobalInt(int globalId) {
 }
 
 static void BuildCampUpgradesJson(char* out_buf, size_t out_size) {
+    char enable[2]{};
+    if (GetEnvironmentVariableA("RDR2_ENABLE_EXPERIMENTAL_CAMP", enable, sizeof(enable)) != 1 || enable[0] != '1') {
+        snprintf(out_buf, out_size, "{\"available\":false}");
+        return;
+    }
     // Verified from RDR2 1491.50 camp_horseshoeoverlook.ysc (Global_40.f_4283.f_313..f_322)
     // Raw script values are 1-based (1 = base/unpurchased, 2 = Tier 1, 3 = Tier 2, 4 = Tier 3)
     const int BASE = 40 + 4283;
@@ -882,6 +887,7 @@ static DWORD RunHttpServer() {
 
 static DWORD WINAPI HttpServerThread(LPVOID) {
     const DWORD result = RunHttpServer();
+    g_http_ready.store(false);
     g_running.store(false);
     return result;
 }
@@ -914,6 +920,7 @@ static void TickTelemetryOnce() {
 
     int playerId = call_int_0(0x217E9DC48139933DULL);      // PLAYER::PLAYER_ID
     if (playerId < 0 || !AllowStorySample(static_cast<UINT64>(playerId))) {
+        g_chal_refresh_ticks = 0;
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
@@ -922,6 +929,7 @@ static void TickTelemetryOnce() {
 
     static char local_buf[SNAPSHOT_CAPACITY];
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
+        g_chal_refresh_ticks = 0;
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
@@ -944,6 +952,7 @@ static void TickTelemetryOnce() {
             int bounty_cents = call_int_1(0x54310AAB97B92816ULL, (UINT64)playerId);      // LAW::GET_BOUNTY
             int wanted_level = call_int_1(0xABC532F9098BFD9DULL, (UINT64)playerId);      // GET_PLAYER_WANTED_LEVEL
 
+            const auto mission_flag = ReadModeBool(0xB15CD1CF58771DE1ULL); // MISC::GET_MISSION_FLAG
             int hours = call_int_0(0xC82CF208C2B19199ULL);                               // GET_CLOCK_HOURS
             int minutes = call_int_0(0x4E162231B823DBBFULL);                             // GET_CLOCK_MINUTES
             float temp_c = call_float_3f(0xB98B78C3768AF6E0ULL, px, py, pz);             // _GET_TEMPERATURE_AT_COORDS
@@ -1024,12 +1033,12 @@ static void TickTelemetryOnce() {
 
             // Inventory / Satchel items & Trinkets
             int inv_id = call_int_1(0x13D234A2A3F66E63ULL, (UINT64)playerPed);
-            if (inv_id <= 0) inv_id = 1; // INVENTORY_SP_PLAYER fallback
+            // No guessed player inventory ID: unavailable instead of a false zero count.
 
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
             size_t inv_count = sizeof(INVENTORY_TABLE) / sizeof(INVENTORY_TABLE[0]);
-            for (size_t i = 0; i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
+            for (size_t i = 0; inv_id > 0 && i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
                 int qty = call_int_3(0xE787F05DFC977BDEULL, (UINT64)inv_id, (UINT64)joaat(INVENTORY_TABLE[i].item_id), 0);
                 ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
                                  "%s\"%s\":%d", i == 0 ? "" : ",", INVENTORY_TABLE[i].key, qty);
@@ -1040,13 +1049,17 @@ static void TickTelemetryOnce() {
             static char challenges_json[4096] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
-            if (g_chal_refresh_ticks == 0 || ++g_chal_refresh_ticks >= 5) {
+            static int cached_inv_id = -1;
+            if (g_chal_refresh_ticks == 0 || cached_inv_id != inv_id || ++g_chal_refresh_ticks >= 5) {
+                cached_inv_id = inv_id;
                 BuildChallengesJson(challenges_json, sizeof(challenges_json));
                 BuildCampUpgradesJson(camp_upgrades_json, sizeof(camp_upgrades_json));
-                BuildTrinketsJson(inv_id, trinkets_json, sizeof(trinkets_json));
+                if (inv_id > 0) BuildTrinketsJson(inv_id, trinkets_json, sizeof(trinkets_json));
+                else snprintf(trinkets_json, sizeof(trinkets_json), "null");
                 g_chal_refresh_ticks = 1;
             }
 
+            if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
             snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
@@ -1086,6 +1099,7 @@ static void TickTelemetryOnce() {
                 "    \"bonding_rank\": %d\n"
                 "  },\n"
                 "  \"world\": {\n"
+                "    \"mission_flag\": %s,\n"
                 "    \"time\": \"%02d:%02d\",\n"
                 "    \"temperature_c\": %.1f,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
@@ -1118,6 +1132,7 @@ static void TickTelemetryOnce() {
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
                 h_bonding,
+                mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
                 state_hash, town_hash, district_hash,

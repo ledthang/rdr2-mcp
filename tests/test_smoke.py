@@ -44,8 +44,9 @@ class SmokeTests(unittest.TestCase):
             root = Path(d)
             server = root / "mcp_server"
             server.mkdir()
+            (root / "docs").mkdir()
             asi = root / "RDR2_MCP_Bridge.asi"
-            for p in (asi, root / "LICENSE", root / "README.md",
+            for p in (asi, root / "LICENSE", root / "README.md", root / "docs/RUNBOOK.md",
                       server / "server.py", server / "requirements.txt"):
                 p.write_bytes(b"fixture")
             (server / ".env").write_text("synthetic")
@@ -59,7 +60,7 @@ class SmokeTests(unittest.TestCase):
             with ZipFile(first) as archive:
                 self.assertEqual(archive.namelist(), [
                     "LICENSE", "RDR2_MCP_Bridge.asi", "README.md",
-                    "mcp_server/requirements.txt", "mcp_server/server.py",
+                    "docs/RUNBOOK.md", "mcp_server/requirements.txt", "mcp_server/server.py",
                 ])
 
 

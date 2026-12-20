@@ -92,6 +92,7 @@ class TelemetryReader:
             return health, None
         captured = self._snapshot["captured_at_unix_ms"]
         health.update(
+            producer_id=self._snapshot["producer_id"],
             sequence=self._snapshot["sequence"], captured_at_unix_ms=captured,
             age_ms=max(0, self._unix_ms() - captured),
         )

@@ -1,4 +1,4 @@
-"""Windows-only local tool implementations; never imported by HTTP mode."""
+"""Windows-only local tool implementations; shared by stdio and opt-in live HTTP."""
 
 import logging
 from typing import Dict, Any
@@ -6,6 +6,7 @@ from typing import Dict, Any
 from bridge import RDR2Bridge
 from camp_upgrades import format_camp_upgrades, CAMP_UPGRADE_CATALOG
 from challenges import format_challenges, CHALLENGE_CATALOG
+from spoiler_policy import trinket_reference
 from trinkets import format_trinkets, TRINKETS_CATALOG
 
 logger = logging.getLogger("rdr2-mcp")
@@ -18,6 +19,19 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
 
     if name == "rdr2_status":
         return bridge.get_full_status()
+
+    elif name == "rdr2_inventory_changes":
+        status = bridge.get_full_status()
+        return status.get("inventory_changes", {"state": "unavailable", "changes": [], "coverage": "catalog_only"})
+
+    elif name == "rdr2_mission_state":
+        status = bridge.get_full_status()
+        data = status.get("telemetry", {}).get("world", {})
+        flag = data.get("mission_flag")
+        return {"state": "observed" if type(flag) is bool else "unavailable",
+                "mission_flag": flag if type(flag) is bool else None,
+                "mission_title": None, "objective": None,
+                "note": "Native flag is advisory; mission identity and objective are not detected."}
 
     elif name in ("rdr2_player_state", "rdr2_horse_state", "rdr2_world_info"):
         status = bridge.get_full_status()
@@ -39,7 +53,7 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
                     return {**data, "nearest_landmark": nearest}
             return data
         if telemetry:
-            return telemetry
+            return {"state": "section_unavailable", "section": section}
 
         return {
             "status": "Game is running",
@@ -98,7 +112,8 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
 
         telemetry = status.get("telemetry")
         if isinstance(telemetry, dict) and isinstance(telemetry.get("trinkets"), dict):
-            return format_trinkets(telemetry["trinkets"], filter_mode)
+            return trinket_reference(format_trinkets(telemetry["trinkets"], filter_mode),
+                                     arguments.get("chapter"), arguments.get("allow_spoilers", False))
 
         return {
             "status": "Game is running",

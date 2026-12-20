@@ -11,6 +11,7 @@ from typing import Dict, Any, Optional, Tuple
 
 from telemetry_http import fetch_status
 from telemetry_state import TelemetryReader
+from inventory_changes import InventoryChanges
 
 
 DEFAULT_HTTP_PORT = 28999
@@ -127,7 +128,7 @@ def _nearest_landmark(x: float, y: float) -> Optional[Dict[str, Any]]:
     lm = LANDMARKS[best_key]
     return {
         "key": best_key,
-        "name": lm["name"],
+        "name": lm["name"].split(" (", 1)[0],
         "region": lm["region"],
         "distance_m": round(best_dist, 1),
     }
@@ -146,6 +147,7 @@ class RDR2Bridge:
     def __init__(self, port: int = DEFAULT_HTTP_PORT):
         self.port = port
         self._telemetry = TelemetryReader(lambda: fetch_status(self.port))
+        self._inventory_changes = InventoryChanges()
         self.last_known_pid = None
         self.last_known_hwnd = None
 
@@ -257,6 +259,7 @@ class RDR2Bridge:
         proc = self.find_game_process()
         if not proc:
             health, _ = self._telemetry.disconnected()
+            self._inventory_changes.observe(health, None)
             return {
                 "running": False,
                 "message": "Red Dead Redemption 2 is not currently running.",
@@ -266,7 +269,11 @@ class RDR2Bridge:
         hwnd = self.find_game_window()
         rect = self.get_window_rect(hwnd) if hwnd else None
         health, telemetry = self._telemetry.read()
+        if telemetry is not None and not health.get("producer_id", "").startswith(f"{proc['pid']}-"):
+            health, telemetry = self._telemetry.disconnected()
+        changes = self._inventory_changes.observe(health, telemetry.get("player") if telemetry else None)
         result = {
+            "inventory_changes": changes,
             "running": True,
             "bridge_mode": "native_scripthook" if telemetry is not None else "process_win32",
             "process": proc,

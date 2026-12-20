@@ -1,0 +1,55 @@
+import os
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_server"))
+from inventory_changes import InventoryChanges
+from spoiler_policy import encyclopedia_lookup, trinket_reference
+from camp_upgrades import format_camp_upgrades
+from trinkets import format_trinkets
+import server
+
+
+class CompanionTests(unittest.IsolatedAsyncioTestCase):
+    def test_inventory_baseline_changes_and_reset(self):
+        tracker = InventoryChanges()
+        h = {"state": "connected", "producer_id": "1-1", "sequence": 1, "captured_at_unix_ms": 1000}
+        p = {"inventory_id": 1, "inventory": {"apple": 2, "hay": 5}}
+        self.assertEqual(tracker.observe(h, p)["state"], "baseline")
+        h = {**h, "sequence": 2, "captured_at_unix_ms": 1200}
+        p = {**p, "inventory": {"apple": 5, "hay": 4}}
+        diff = tracker.observe(h, p)
+        self.assertEqual([c["delta"] for c in diff["changes"]], [3, -1])
+        self.assertEqual(tracker.observe(h, p), diff)
+        for override in ({"producer_id": "2-1"}, {"captured_at_unix_ms": 5000}, {"reconnected": True}):
+            h = {**h, "sequence": h["sequence"] + 1, "captured_at_unix_ms": h["captured_at_unix_ms"] + 100, **override}
+            self.assertEqual(tracker.observe(h, p)["state"], "baseline")
+        self.assertEqual(tracker.observe(h, {**p, "inventory": {"apple": -1}})["state"], "unavailable")
+
+    def test_spoiler_and_unavailable_counts(self):
+        self.assertEqual(encyclopedia_lookup("animals", "")["state"], "chapter_required")
+        self.assertNotIn("state", encyclopedia_lookup("animals", "", chapter=2))
+        self.assertNotIn("state", encyclopedia_lookup("animals", "", allow_spoilers=True))
+        self.assertIn("error", encyclopedia_lookup("animals", "", chapter=9))
+        source = {"items": {"x": {"source": "secret", "rare_ingredients_status": {"thing": 1}}}}
+        self.assertNotIn("source", trinket_reference(source)["items"]["x"])
+        self.assertEqual(trinket_reference(source, allow_spoilers=True), source)
+        self.assertFalse(format_camp_upgrades({"available": True})["available"])
+        self.assertFalse(format_trinkets({"owned": {}, "ingredients": {}})["trinkets_available"])
+
+    async def test_live_http_registry(self):
+        with patch.object(server.sys, "platform", "win32"), patch.dict(os.environ, {
+            "RDR2_ENABLE_SCREENSHOTS": "1", "RDR2_ENABLE_WAYPOINTS": "1", "RDR2_WAYPOINT_TOKEN": "a" * 64,
+        }):
+            off = server.build_server(local=False, port=8765)
+            live = server.build_server(local=False, port=8765, live_http=True)
+            capture = server.build_server(local=False, port=8765, live_http=True, http_screenshots=True)
+        names = lambda tools: {t.name for t in tools}
+        self.assertEqual(names(await off.list_tools()), {"rdr2_encyclopedia"})
+        expected = {"rdr2_encyclopedia", "rdr2_status", "rdr2_player_state", "rdr2_horse_state",
+                    "rdr2_world_info", "rdr2_challenges", "rdr2_camp_upgrades", "rdr2_trinkets",
+                    "rdr2_inventory_changes", "rdr2_mission_state"}
+        self.assertEqual(names(await live.list_tools()), expected)
+        self.assertEqual(names(await capture.list_tools()), expected | {"rdr2_screenshot"})
