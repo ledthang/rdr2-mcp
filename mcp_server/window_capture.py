@@ -29,9 +29,9 @@ def story_producer(port: int, pid: int) -> str | None:
     return producer if producer.split("-", 1)[0] == str(pid) else None
 
 
-def capture_png(pid: int) -> bytes | None:
+def capture_diagnostic(pid: int) -> tuple[bytes | None, str]:
     if not _CAPTURE_SLOT.acquire(blocking=False):
-        return None
+        return None, "busy"
     try:
         # PrintWindow can block in the window owner. Limit it to one disposable worker.
         result = subprocess.run(
@@ -41,12 +41,19 @@ def capture_png(pid: int) -> bytes | None:
         )
         if (result.returncode == 0 and len(result.stdout) <= MAX_PNG_BYTES
                 and result.stdout.startswith(PNG_SIGNATURE)):
-            return result.stdout
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+            return result.stdout, "ok"
+        return None, {2: "foreground_or_window_invalid", 3: "render_failed", 4: "frame_rejected"}.get(result.returncode, "worker_failed")
+    except subprocess.TimeoutExpired:
+        return None, "timeout"
+    except OSError:
+        return None, "worker_start_failed"
     finally:
         _CAPTURE_SLOT.release()
-    return None
+    return None, "worker_failed"
+
+
+def capture_png(pid: int) -> bytes | None:
+    return capture_diagnostic(pid)[0]
 
 
 def encode_png(frame: Image.Image) -> bytes | None:
@@ -92,7 +99,7 @@ def _capture(pid: int) -> bytes | None:
                 and name.value.casefold() == "red dead redemption 2")
 
     if not valid_target():
-        return None
+        raise SystemExit(2)
 
     # Hold the game process handle (SYNCHRONIZE | QUERY_LIMITED_INFORMATION)
     # through the capture, and reject a closed/replaced target.
@@ -147,7 +154,7 @@ def _capture(pid: int) -> bytes | None:
                     # PW_CLIENTONLY | PW_RENDERFULLCONTENT; no desktop DC or pixels.
                     if (not valid_target() or not render(hwnd, dc, 3) or not flush()
                             or wait(process, 0) != 258 or not valid_target()):
-                        return None
+                        raise SystemExit(3)
                     if not client(hwnd, C.byref(rect)) or (rect.right, rect.bottom) != (width, height):
                         return None
                     raw = C.string_at(bits, size)
@@ -159,7 +166,10 @@ def _capture(pid: int) -> bytes | None:
             drop_dc(dc)
     finally:
         close(process)
-    return encode_png(Image.frombytes("RGB", (width, height), raw, "raw", "BGRX"))
+    png = encode_png(Image.frombytes("RGB", (width, height), raw, "raw", "BGRX"))
+    if png is None:
+        raise SystemExit(4)
+    return png
 
 
 if __name__ == "__main__":
@@ -167,3 +177,5 @@ if __name__ == "__main__":
         png = _capture(int(sys.argv[1]))
         if png is not None:
             sys.stdout.buffer.write(png)
+        else:
+            raise SystemExit(2)

@@ -145,7 +145,7 @@ def register_screenshot(server: FastMCP):
         if confirm is not True:
             return _text({"state": "confirmation_required"})
         from local_tools import bridge
-        from window_capture import capture_png, story_producer
+        from window_capture import capture_diagnostic, story_producer
         process = bridge.find_game_process()
         if not process:
             return _text({"state": "capture_unavailable"})
@@ -153,10 +153,11 @@ def register_screenshot(server: FastMCP):
         producer = story_producer(bridge.port, pid)
         if producer is None:
             return _text({"state": "story_mode_not_verified"})
-        png = capture_png(pid)
+        png, reason = capture_diagnostic(pid)
         if png is not None and story_producer(bridge.port, pid) == producer:
             return Image(data=png, format="png")
         return _text({"state": "capture_unavailable",
+                      "reason": reason if png is None else "story_producer_changed",
                       "hint": "Keep the game visible and in the foreground in Story Mode."})
 
 
