@@ -139,8 +139,8 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
                 process = bridge.find_game_process()
                 return _text(reader.read(process["pid"] if process else None))
 
-    if local:
-        register_planning(server, call)
+    if local or live_http:
+        register_planning(server, call, permit_bookmarks=local)
 
     if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
@@ -151,7 +151,7 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
     return server
 
 
-def register_planning(server: FastMCP, call):
+def register_planning(server: FastMCP, call, *, permit_bookmarks: bool):
     @server.tool(structured_output=False)
     def rdr2_plan_activity(
         category: Literal["town", "landmark", "trapper", "fence", "hunting_area"],
@@ -161,7 +161,7 @@ def register_planning(server: FastMCP, call):
         return call("rdr2_plan_activity", category=category, chapter=chapter,
                     radius_m=radius_m, limit=limit)
 
-    if os.environ.get("RDR2_ENABLE_BOOKMARKS") == "1":
+    if permit_bookmarks and os.environ.get("RDR2_ENABLE_BOOKMARKS") == "1":
         @server.tool(structured_output=False)
         def rdr2_create_bookmark(label: str, confirm: bool = False) -> str:
             """Return a portable bookmark of the current Story Mode position. Never writes or sets GPS."""

@@ -39,7 +39,7 @@ class PlanningTests(unittest.TestCase):
 
 
 class PlanningRegistryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_private_http_never_exposes_planning_or_bookmarks(self):
+    async def test_live_planning_preserves_offline_and_bookmark_gates(self):
         import os
         from server import build_server
         async def names(**kwargs):
@@ -50,6 +50,8 @@ class PlanningRegistryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("rdr2_create_bookmark", local)
         with patch.dict(os.environ, {"RDR2_ENABLE_BOOKMARKS": "1"}):
             self.assertIn("rdr2_create_bookmark", await names(local=True))
-            for live in (False, True):
-                self.assertFalse({"rdr2_plan_activity", "rdr2_create_bookmark"}
-                                 & await names(local=False, live_http=live))
+            self.assertFalse({"rdr2_plan_activity", "rdr2_create_bookmark"}
+                             & await names(local=False, live_http=False))
+            live = await names(local=False, live_http=True)
+            self.assertIn("rdr2_plan_activity", live)
+            self.assertNotIn("rdr2_create_bookmark", live)
