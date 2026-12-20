@@ -1,10 +1,23 @@
 #include "snapshot_store.h"
+#include "satchel_count.h"
 
 #include <atomic>
 #include <cstdio>
 #include <thread>
 
 int main() {
+    using Word = std::uint64_t;
+    char counts[64] = "untouched";
+    const Word negative = 0xFFFFFFFFu, zero = 0, positive = 3;
+    if (satchel_count::append<Word>(counts, sizeof counts, nullptr, "x", true) ||
+        std::strcmp(counts, "untouched") != 0) return 8;
+    if (satchel_count::append(counts, sizeof counts, &negative, "x", true) ||
+        std::strcmp(counts, "untouched") != 0) return 9;
+    if (satchel_count::append(counts, sizeof counts, &zero, "x", true) != 5 ||
+        std::strcmp(counts, "\"x\":0") != 0) return 10;
+    if (satchel_count::append(counts, sizeof counts, &positive, "x", false) != 6 ||
+        std::strcmp(counts, ",\"x\":3") != 0) return 11;
+
     SnapshotStore<std::mutex, 96> store;
     auto initial = store.read();
     if (initial.sequence != 0 || std::strcmp(initial.payload, "null") != 0) return 1;

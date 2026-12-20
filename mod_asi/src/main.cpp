@@ -21,6 +21,7 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
+#include "satchel_count.h"
 #include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -1165,11 +1166,11 @@ static void TickTelemetryOnce() {
                 fn_nativePush64(joaat(INVENTORY_TABLE[i].item_id));
                 fn_nativePush64(0);
                 const auto* count_result = fn_nativeCall();
-                if (!count_result) continue;
-                const int qty = static_cast<int>(count_result[0]);
-                if (qty < 0) continue;
-                ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
-                                 "%s\"%s\":%d", first_item ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                const int n = satchel_count::append(inv_json + ipos, sizeof(inv_json) - ipos,
+                                                    count_result, INVENTORY_TABLE[i].key, first_item);
+                if (n < 0) break;
+                if (!n) continue;
+                ipos += n;
                 first_item = false;
             }
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
