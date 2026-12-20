@@ -41,7 +41,6 @@ typedef UINT64* (*fn_getGlobalPtr_t)(int);
 static fn_scriptRegister_t   fn_scriptRegister   = nullptr;
 static fn_scriptUnregister_t fn_scriptUnregister = nullptr;
 static fn_scriptWait_t       fn_scriptWait       = nullptr;
-static fn_scriptWait_t       fn_realScriptWait   = nullptr;
 static fn_nativeInit_t       fn_nativeInit       = nullptr;
 static fn_nativePush64_t     fn_nativePush64     = nullptr;
 static fn_nativeCall_t       fn_nativeCall       = nullptr;
@@ -49,13 +48,9 @@ static fn_getGlobalPtr_t     fn_getGlobalPtr     = nullptr;
 
 static HMODULE          g_hModule = nullptr;
 static volatile LONG    g_running = 1;
-static volatile LONG    g_scriptMainActive = 0;
 static volatile LONG    g_inTick = 0;
 static LONG             g_server_started = 0;
 static SOCKET           g_listen_sock = INVALID_SOCKET;
-static ULONGLONG        g_lastTickMs = 0;
-static bool             g_scriptWaitHooked = false;
-static uint8_t          g_origScriptWaitBytes[16] = {0};
 
 struct SnapshotLock {
     SRWLOCK value = SRWLOCK_INIT;
@@ -988,25 +983,19 @@ static void TickTelemetryOnce() {
     InterlockedExchange(&g_inTick, 0);
 }
 
-static void HookedScriptWait(DWORD dwMilliseconds) {
-    if (!InterlockedCompareExchange(&g_scriptMainActive, 0, 0) && g_running) {
-        ULONGLONG now = GetTickCount64();
-        if (now - g_lastTickMs >= 200) {
-            g_lastTickMs = now;
-            TickTelemetryOnce();
-        }
-    }
-    if (fn_realScriptWait) {
-        fn_realScriptWait(dwMilliseconds);
-    }
-}
-
 static void ScriptMain() {
-    InterlockedExchange(&g_scriptMainActive, 1);
+    // Reach this point only when the supported ScriptHook callback runs.
+    if (InterlockedCompareExchange(&g_server_started, 1, 0) == 0) {
+        HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
+        if (!worker) {
+            InterlockedExchange(&g_server_started, 0);
+            return;
+        }
+        CloseHandle(worker);
+    }
     while (g_running) {
         TickTelemetryOnce();
-        if (fn_realScriptWait) fn_realScriptWait(200);
-        else if (fn_scriptWait) fn_scriptWait(200);
+        fn_scriptWait(200);
     }
 }
 
@@ -1026,85 +1015,17 @@ static bool ResolveScriptHook() {
             fn_nativeInit && fn_nativePush64 && fn_nativeCall);
 }
 
-static void HookScriptWait() {
-    if (!fn_scriptWait || g_scriptWaitHooked) return;
-    uint8_t* stub = (uint8_t*)fn_scriptWait;
-    if (stub[0] != 0xE9) return;
-
-    int32_t rel = 0;
-    memcpy(&rel, stub + 1, sizeof(rel));
-    fn_realScriptWait = (fn_scriptWait_t)(stub + 5 + rel);
-    memcpy(g_origScriptWaitBytes, stub, 16);
-
-    DWORD oldProt = 0;
-    if (VirtualProtect(stub, 16, PAGE_EXECUTE_READWRITE, &oldProt)) {
-        uint64_t hookAddr = (uint64_t)(uintptr_t)&HookedScriptWait;
-        uint8_t patch[16];
-        memset(patch, 0xCC, sizeof(patch));
-        patch[0] = 0xFF;
-        patch[1] = 0x25;
-        patch[2] = 0x00;
-        patch[3] = 0x00;
-        patch[4] = 0x00;
-        patch[5] = 0x00;
-        memcpy(patch + 6, &hookAddr, sizeof(hookAddr));
-
-        // Write high bytes first while rel32 jump at [0..4] is intact, then atomically swap [0..7]
-        memcpy(stub + 8, patch + 8, 8);
-        if (((uintptr_t)stub & 7) == 0) {
-            LONGLONG first8 = 0;
-            memcpy(&first8, patch, 8);
-            InterlockedExchange64((volatile LONGLONG*)stub, first8);
-        } else {
-            memcpy(stub, patch, 8);
-        }
-
-        VirtualProtect(stub, 16, oldProt, &oldProt);
-        FlushInstructionCache(GetCurrentProcess(), stub, 16);
-        g_scriptWaitHooked = true;
-    }
-}
-
-static void UnhookScriptWait() {
-    if (!g_scriptWaitHooked || !fn_scriptWait) return;
-    uint8_t* stub = (uint8_t*)fn_scriptWait;
-    DWORD oldProt = 0;
-    if (VirtualProtect(stub, 16, PAGE_EXECUTE_READWRITE, &oldProt)) {
-        if (((uintptr_t)stub & 7) == 0) {
-            LONGLONG origFirst8 = 0;
-            memcpy(&origFirst8, g_origScriptWaitBytes, 8);
-            InterlockedExchange64((volatile LONGLONG*)stub, origFirst8);
-        } else {
-            memcpy(stub, g_origScriptWaitBytes, 8);
-        }
-        memcpy(stub + 8, g_origScriptWaitBytes + 8, 8);
-        VirtualProtect(stub, 16, oldProt, &oldProt);
-        FlushInstructionCache(GetCurrentProcess(), stub, 16);
-        g_scriptWaitHooked = false;
-    }
-}
-
-static void InitBridge(HMODULE hMod) {
-    if (ResolveScriptHook()) {
-        fn_scriptRegister(hMod, ScriptMain);
-        HookScriptWait();
-    }
-}
-
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
-        g_hModule = hModule;
-        InitBridge(hModule);
-        if (InterlockedCompareExchange(&g_server_started, 1, 0) == 0) {
-            HANDLE hThread = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
-            if (hThread) CloseHandle(hThread);
+        if (ResolveScriptHook()) {
+            g_hModule = hModule;
+            fn_scriptRegister(hModule, ScriptMain);
         }
         break;
     case DLL_PROCESS_DETACH:
         g_running = 0;
-        UnhookScriptWait();
         if (g_listen_sock != INVALID_SOCKET) {
             closesocket(g_listen_sock);
             g_listen_sock = INVALID_SOCKET;

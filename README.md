@@ -7,7 +7,7 @@
 
 > [!CAUTION]
 > **Story Mode Only — Do NOT use in Red Dead Online.**  
-> This project injects a ScriptHookRDR2 `.asi` plugin and attaches Win32 process inspection APIs to `RDR2.exe`. Using mods or process hooks in Red Dead Online will likely result in a ban.
+> Use this ScriptHookRDR2 plugin only in Story Mode. It does not support Red Dead Online.
 >
 > **No Third-Party Binaries Included:** Requires [ScriptHookRDR2](http://www.dev-c.com/rdr2/scripthookrdr2/) downloaded separately from its official source. No Rockstar Games assets, proprietary binaries, or third-party DLLs are distributed in this repository.
 
@@ -139,7 +139,7 @@ Polling is demand-driven and limited to one request every 250 ms per MCP server.
 A fresh sample after a disconnect or producer restart is marked as reconnected.
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
-`mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves `ScriptHookRDR2.dll` exports dynamically at runtime via `GetProcAddress`.
+`mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves the required `ScriptHookRDR2.dll` exports at runtime. The listener starts only when ScriptHook invokes the registered script callback. If the required exports are missing, no native telemetry listener starts; there is no executable-patching fallback.
 
 **Option A — Portable Zig C++ (fastest, single command, no Visual Studio needed):**
 ```powershell
@@ -193,7 +193,7 @@ Once connected while playing RDR2 Story Mode, you can ask your AI co-pilot thing
 
 ## 🔧 Troubleshooting
 
-* **`bridge_mode` shows `process_win32` instead of `native_scripthook_memory`:** Make sure `RDR2_MCP_Bridge.asi`, `ScriptHookRDR2.dll`, and your ASI loader (`dinput8.dll`) are in the RDR2 root directory, then restart RDR2.
+* **`bridge_mode` shows `process_win32` instead of `native_scripthook`:** Make sure `RDR2_MCP_Bridge.asi`, `ScriptHookRDR2.dll`, and your ASI loader (`dinput8.dll`) are in the RDR2 root directory, then restart RDR2.
 * **Updated `RDR2_MCP_Bridge.asi` doesn't show new fields yet:** Windows keeps the old `.asi` loaded in memory until `RDR2.exe` is restarted. Restart RDR2 (and reload your MCP client if new tools were added to `server.py`).
 
 ---
