@@ -71,3 +71,12 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(reader.read()[0]["asi_api_version"], "2.1")
         now[0] += 2001
         self.assertNotIn("asi_api_version", reader.read()[0])
+
+    def test_nested_cargo_and_explicit_inventory_coverage(self):
+        sample = status()
+        sample["telemetry"]["horse"] = {"active": True, "cargo": {"state": "partial", "slots": []}}
+        sample["telemetry"]["player"]["inventory_coverage"] = {"state": "unavailable", "coverage": "catalog_only"}
+        result = build_context(sample)
+        self.assertEqual(result["sections"]["horse_cargo"]["state"], "partial")
+        self.assertNotIn("cargo", result["sections"]["horse"]["data"])
+        self.assertIsNone(result["sections"]["inventory"]["data"])

@@ -69,7 +69,7 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
             capture = server.build_server(local=False, port=8765, live_http=True, http_screenshots=True)
         names = lambda tools: {t.name for t in tools}
         self.assertEqual(names(await off.list_tools()), {"rdr2_encyclopedia"})
-        expected = {"rdr2_encyclopedia", "rdr2_status", "rdr2_player_state", "rdr2_horse_state",
+        expected = {"rdr2_encyclopedia", "rdr2_status", "rdr2_context", "rdr2_player_state", "rdr2_horse_state",
                     "rdr2_world_info", "rdr2_challenges", "rdr2_camp_upgrades", "rdr2_trinkets",
                     "rdr2_inventory_changes", "rdr2_mission_state"}
         self.assertEqual(names(await live.list_tools()), expected)

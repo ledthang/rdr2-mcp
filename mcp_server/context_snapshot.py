@@ -12,7 +12,10 @@ _UNAVAILABLE = {"state": "unavailable", "data": None}
 def _section(data):
     if not isinstance(data, dict) or not data or data.get("available") is False:
         return dict(_UNAVAILABLE)
-    return {"state": "observed", "data": copy.deepcopy(data)}
+    state = data.get("state")
+    if state in ("unavailable", "unknown", "unsupported"):
+        return dict(_UNAVAILABLE)
+    return {"state": "partial" if state == "partial" else "observed", "data": copy.deepcopy(data)}
 
 
 def build_context(status):
@@ -30,6 +33,10 @@ def build_context(status):
     data = raw if live else {}
     sections = {name: _section(data.get(name)) for name in _SECTIONS}
     horse = data.get("horse")
+    if isinstance(horse, dict) and isinstance(horse.get("cargo"), dict):
+        sections["horse_cargo"] = _section(horse["cargo"])
+        if sections["horse"]["data"] is not None:
+            sections["horse"]["data"].pop("cargo", None)
     if isinstance(horse, dict) and horse.get("active") is False:
         # Legacy ASI emits placeholder coordinate/stat zeros for absent horses.
         sections["horse"] = {"state": "inactive", "data": {"active": False}}
@@ -38,15 +45,21 @@ def build_context(status):
     if isinstance(player, dict):
         inventory = player.get("inventory")
         valid_id = type(player.get("inventory_id")) is int and player["inventory_id"] > 0
+        coverage = player.get("inventory_coverage")
+        coverage = coverage if isinstance(coverage, dict) else {}
         sections["inventory"] = (
             {"state": "partial", "coverage": "catalog_only",
              "data": copy.deepcopy(inventory)}
             if valid_id and isinstance(inventory, dict) and inventory
+            and coverage.get("state") != "unavailable"
             else {**_UNAVAILABLE, "coverage": "unknown"}
         )
+        if coverage:
+            sections["inventory"]["coverage_detail"] = copy.deepcopy(coverage)
         # Preserve one copy: the section is the authoritative context view.
         if sections["player"]["data"] is not None:
             sections["player"]["data"].pop("inventory", None)
+            sections["player"]["data"].pop("inventory_coverage", None)
     else:
         sections["inventory"] = {**_UNAVAILABLE, "coverage": "unknown"}
     world = data.get("world")
