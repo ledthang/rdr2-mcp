@@ -2,6 +2,7 @@
 #include "story_cache.h"
 #include "horse_cargo.h"
 #include <cstring>
+#include <initializer_list>
 #include <optional>
 
 using B = NativeBool;
@@ -46,12 +47,35 @@ constexpr bool diagnostic_transition_regression() {
 }
 static_assert(diagnostic_transition_regression());
 int main() {
+    int pile_calls = 0;
+    for (const auto observed : {std::optional<std::uint32_t>{0}, std::optional<std::uint32_t>{3},
+                               std::optional<std::uint32_t>{4}, std::optional<std::uint32_t>{0xffffffffu},
+                               std::optional<std::uint32_t>{}}) {
+        const auto probe = [&](std::uint64_t hash, int mount,
+                               std::uint64_t address) -> std::optional<std::uint32_t> {
+            ++pile_calls;
+            if (hash != 0x6F43C351A5D51E2FULL || mount != 7 || address % alignof(std::uint64_t))
+                return 99;
+            auto* out = reinterpret_cast<std::uint8_t*>(address);
+            if (out[0] != 3) return 99;
+            for (std::size_t n = 1; n < 128; ++n)
+                if (out[n] != 0) return 99;
+            out[127] = 255; // Highest byte of the largest published layout fits.
+            return observed;
+        };
+        if (horse_cargo::ObservePeltCount(0, probe)) return 3;
+        const auto expected = observed && *observed <= 3 ? observed : std::nullopt;
+        if (horse_cargo::ObservePeltCount(7, probe) != expected) return 4;
+    }
+    if (pile_calls != 5) return 5;
     char payload[768];
     int calls = 0;
     const auto invoke = [&](std::uint64_t hash, auto... values) -> std::optional<std::uint32_t> {
         const std::uint64_t args[] = {static_cast<std::uint64_t>(values)...};
         ++calls;
         switch (hash) {
+        case 0x6F43C351A5D51E2FULL:
+            return sizeof...(values) == 2 ? std::optional<std::uint32_t>{3} : std::nullopt;
         case 0x608BC6A6AACD5036ULL:
             if (sizeof...(values) != 4) return std::nullopt;
             if (args[2] == 5) return std::nullopt;
@@ -70,7 +94,8 @@ int main() {
     horse_cargo::BuildHorseCargo(payload, sizeof payload, 0, invoke);
     if (calls || std::strstr(payload, "\"slots\"")) return 1;
     horse_cargo::BuildHorseCargo(payload, sizeof payload, 7, invoke);
-    if (calls != 7 ||
+    if (calls != 8 ||
+        !std::strstr(payload, "\"observed_count\":3,\"capacity\":3,\"at_capacity\":true") ||
         !std::strstr(payload, "\"slot\":5,\"state\":\"unavailable\"") ||
         !std::strstr(payload, "\"slot\":6,\"state\":\"unavailable\"") ||
         !std::strstr(payload, "\"slot\":7,\"state\":\"observed\"") ||
