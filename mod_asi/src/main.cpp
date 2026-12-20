@@ -23,6 +23,7 @@
 #include "snapshot_store.h"
 #include "nearby_animals.h"
 #include "story_mode.h"
+#include "horse_identity.h"
 #include "story_cache.h"
 #include "horse_cargo.h"
 #include "satchel_count.h"
@@ -1198,20 +1199,25 @@ static void TickTelemetryOnce() {
             if (wp_active) {
                 call_vec3_0(0x29B30D07C3F7873BULL, &wpx, &wpy, &wpz);                    // _GET_WAYPOINT_COORDS
             }
-            // Horse telemetry
-            int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);         // IS_PED_ON_MOUNT
-            int mount = call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed);            // GET_MOUNT
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed);            // _GET_LAST_MOUNT
-            }
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId);             // GET_MOUNT_OWNED_BY_PLAYER
-            }
-
-            int has_horse = (mount && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) ? 1 : 0;
+            const int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);
+            const auto horse_selection = horse_identity::select(
+                on_mount == 1,
+                [&] { return call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed); },
+                [&] { return call_int_1(0x46FA0AE18F4C7FA9ULL, (UINT64)playerId); },
+                [&] { return call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId); },
+                [&] { return call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed); },
+                [&](int candidate) {
+                    return call_int_1(0xD42BD6EB2E0F1677ULL, static_cast<UINT64>(candidate)) == 1;
+                });
+            const int mount = horse_selection.handle;
+            const char* horse_source = horse_selection.source;
+            const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
             int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
             uint32_t h_model = 0;
+            char horse_stamina[32] = "null";
+            const char* horse_breed = "null";
+            const char* horse_coat = "null";
             if (has_horse) {
                 call_vec3_3(0xA86D5F069399F44DULL, (UINT64)mount, 1, 1, &hx, &hy, &hz);
                 float dx = px - hx, dy = py - hy, dz = pz - hz;
@@ -1222,6 +1228,22 @@ static void TickTelemetryOnce() {
                 h_stamina_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 1);
                 h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
+                fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
+                fn_nativePush64(static_cast<UINT64>(mount));
+                const auto stamina = horse_identity::normalized_stamina(fn_nativeCall());
+                if (stamina) snprintf(horse_stamina, sizeof(horse_stamina), "%.4f", *stamina);
+                switch (h_model) {
+                case static_cast<uint32_t>(-2026265047):
+                    horse_breed = "\"Ardennes\""; horse_coat = "\"Iron Grey Roan\""; break;
+                case static_cast<uint32_t>(-1999198818):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"Black\""; break;
+                case static_cast<uint32_t>(-925223936):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"White\""; break;
+                case 446670976u:
+                    horse_breed = "\"Tennessee Walker\""; horse_coat = "\"Mahogany Bay\""; break;
+                case 802784330u:
+                    horse_breed = "\"Shire\""; horse_coat = "\"Raven Black\""; break;
+                }
             }
 
             // Do not attribute last-mounted fallback cargo to the active horse.
@@ -1241,7 +1263,48 @@ static void TickTelemetryOnce() {
 
             // Active weapon
             uint32_t cur_weapon_hash = 0;
-            call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0);
+            const bool weapon_observed =
+                call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
+            char degradation_json[32] = "null";
+            char barrels_json[64] = "null";
+            if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
+                // Read the object from the same attachment point as the observed weapon.
+                const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
+                if (object > 0 && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)object) == 1) {
+                    fn_nativeInit(0x0D78E1097F89E637ULL); // GET_WEAPON_DEGRADATION
+                    fn_nativePush64((UINT64)object);
+                    const UINT64* raw = fn_nativeCall();
+                    if (raw) {
+                        const float value = unpack_float(raw[0]);
+                        if (value >= 0.0f && value <= 1.0f)
+                            snprintf(degradation_json, sizeof(degradation_json), "%.4f", (double)value);
+                    }
+                    // Narrow model-specific catalog; other weapons stay unknown.
+                    const char* barrel_short = nullptr;
+                    const char* barrel_long = nullptr;
+                    if (cur_weapon_hash == joaat("WEAPON_REVOLVER_CATTLEMAN")) {
+                        barrel_short = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_CATTLEMAN_BARREL_LONG";
+                    } else if (cur_weapon_hash == joaat("WEAPON_REVOLVER_SCHOFIELD")) {
+                        barrel_short = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_SHORT";
+                        barrel_long = "COMPONENT_REVOLVER_SCHOFIELD_BARREL_LONG";
+                    }
+                    if (barrel_short && barrel_long) {
+                        auto observe_barrel = [object](const char* component) {
+                            fn_nativeInit(0x76A18844E743BF91ULL); // HAS_WEAPON_GOT_WEAPON_COMPONENT
+                            fn_nativePush64((UINT64)object);
+                            fn_nativePush64((UINT64)joaat(component));
+                            const UINT64* raw = fn_nativeCall();
+                            if (!raw || (uint32_t)raw[0] > 1) return "null";
+                            return (uint32_t)raw[0] ? "true" : "false";
+                        };
+                        const char* short_value = observe_barrel(barrel_short);
+                        const char* long_value = observe_barrel(barrel_long);
+                        snprintf(barrels_json, sizeof(barrels_json),
+                                 "{\"short\":%s,\"long\":%s}", short_value, long_value);
+                    }
+                }
+            }
             const char* cur_wep_name = LookupWeaponName(cur_weapon_hash);
             char cur_wep_buf[64];
             if (cur_wep_name) {
@@ -1255,17 +1318,53 @@ static void TickTelemetryOnce() {
             int wpos = snprintf(weapons_json, sizeof(weapons_json), "[");
             size_t wep_count = sizeof(WEAPONS_TABLE) / sizeof(WEAPONS_TABLE[0]);
             int first_w = 1;
-            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 128; ++i) {
+            unsigned ammo_type_reads = 0;
+            uint32_t pool_types[8]{};
+            unsigned pool_count = 0;
+            char ammo_pools_json[384] = "{";
+            size_t pool_pos = 1;
+            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 192; ++i) {
                 int has_w = call_int_4(0x8DECB02F88F428BCULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash, 0, 0);
                 if (has_w) {
                     int ammo = call_int_2(0x015A522136D7F951ULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash);
+                    char pool_json[16] = "null";
+                    if (ammo_type_reads < 8) {
+                        ++ammo_type_reads;
+                        fn_nativeInit(0x7FEAD38B326B9F74ULL); // GET_PED_AMMO_TYPE_FROM_WEAPON
+                        fn_nativePush64((UINT64)playerPed);
+                        fn_nativePush64((UINT64)WEAPONS_TABLE[i].hash);
+                        const UINT64* raw = fn_nativeCall();
+                        const uint32_t type = raw ? (uint32_t)raw[0] : 0;
+                        if (type) {
+                            snprintf(pool_json, sizeof(pool_json), "\"0x%08X\"", type);
+                            unsigned i_pool = 0;
+                            while (i_pool < pool_count && pool_types[i_pool] != type) ++i_pool;
+                            if (i_pool == pool_count) {
+                                pool_types[pool_count++] = type;
+                                fn_nativeInit(0x39D22031557946C1ULL); // GET_PED_AMMO_BY_TYPE
+                                fn_nativePush64((UINT64)playerPed);
+                                fn_nativePush64((UINT64)type);
+                                const UINT64* amount_raw = fn_nativeCall();
+                                const int amount = amount_raw ? (int32_t)amount_raw[0] : -1;
+                                char value[16] = "null";
+                                if (amount >= 0) snprintf(value, sizeof(value), "%d", amount);
+                                const int n = snprintf(ammo_pools_json + pool_pos,
+                                    sizeof(ammo_pools_json) - pool_pos,
+                                    "%s\"0x%08X\":%s", pool_pos == 1 ? "" : ",", type, value);
+                                if (n > 0 && (size_t)n < sizeof(ammo_pools_json) - pool_pos - 1)
+                                    pool_pos += (size_t)n;
+                            }
+                        }
+                    }
                     wpos += snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos,
-                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d}",
-                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo);
+                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d,\"ammo_pool_hash\":%s}",
+                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo, pool_json);
                     first_w = 0;
                 }
             }
             snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos, "]");
+
+            snprintf(ammo_pools_json + pool_pos, sizeof(ammo_pools_json) - pool_pos, "}");
 
             // Arrow ammo breakdown
             char arrows_json[512];
@@ -1335,13 +1434,21 @@ static void TickTelemetryOnce() {
                 "    \"wanted_level\": %d,\n"
                 "    \"active_weapon\": \"%s\",\n"
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
+                "    \"active_weapon_degradation\": %s,\n"
+                "    \"active_weapon_barrels\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
+                "    \"ammo_pools\": %s,\n"
                 "    \"arrows\": %s,\n"
                 "    \"inventory\": %s\n"
                 "  },\n"
                 "  \"horse\": {\n"
                 "    \"active\": %s,\n"
+                "    \"selection\": \"%s\",\n"
+                "    \"custom_name\": null,\n"
+                "    \"breed\": %s,\n"
+                "    \"coat\": %s,\n"
+                "    \"stamina_fraction\": %s,\n"
                 "    \"on_mount\": %s,\n"
                 "    \"model_hash\": \"0x%08X\",\n"
                 "    \"coords\": {\"x\": %.2f, \"y\": %.2f, \"z\": %.2f},\n"
@@ -1375,12 +1482,13 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash,
+                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
                 inv_id,
-                weapons_json,
+                weapons_json, ammo_pools_json,
                 arrows_json,
                 inv_json,
                 has_horse ? "true" : "false",
+                horse_source, horse_breed, horse_coat, horse_stamina,
                 on_mount ? "true" : "false",
                 h_model,
                 hx, hy, hz,
