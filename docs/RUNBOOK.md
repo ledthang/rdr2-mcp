@@ -274,3 +274,48 @@ implementation):
 
 Actual game/UI alignment remains a live validation debt; passing offline
 tests does not prove the raw values track UI changes.
+
+## Read-only package diagnostics and capture metrics
+
+From a matching Windows package or source tree:
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server\deployment_cli.py verify-package .\rdr2-mcp-windows-x64.zip .\SHA256SUMS.txt
+```
+
+Use the **inner** ZIP from the extracted CI wrapper and the checksum from
+that same trusted CI run, not a checksum supplied independently by the ZIP.
+The verifier checks the supplied SHA-256 manifest and expected package members
+without extracting or executing them. Optional `--installed-asi` and
+`--installed-server` take the explicit ASI and `server.py` files and compare
+those bytes only; a mismatch exits nonzero. This neither proves publisher
+authenticity nor identifies what is currently loaded in the game process.
+It never installs, backs up, modifies, or restores anything. For a manual
+rollback, use the same known-good package for both components; see Roll back.
+
+To summarize previously recorded capture timing, pass a JSONL file from
+`snapshot_cli.py --db <private-db> export --kind telemetry --format jsonl` to
+`deployment_cli.py capture-metrics <private-jsonl>`. Only explicitly historical
+rows are considered. Results report median/max age at recording and observed
+capture intervals within each producer, excluding nonmonotonic samples and
+flagging clock reversals. On-demand samples are not a continuous performance
+trace, and these values cannot establish game FPS, HTTP RTT, or dropped frames.
+The command adds no sampling, writes no records, and prints no sample payloads.
+
+When both replay records contain the bounded horse attachment payload,
+`session_summary.py` compares only documented slots. Missing observations
+never mean an empty slot or item loss; the two samples could even show
+different active horses. `--warnings` can flag that a previously observed
+slot is not observed in the newer record; it does not infer loss or quantity.
+
+For an explicit reusable checkpoint, select an existing telemetry record ID
+and export its labeled summary-only copy to a file you choose:
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server\snapshot_cli.py --db <private-db> checkpoint 12 --label "Start of run" > start.json
+```
+
+The checkpoint deliberately omits coordinates, inventory and unrelated raw
+sample data. Compare the file with a later replay record or another checkpoint
+using `session_summary.py`. The CLI reads existing history only and writes
+JSON to stdout; it neither marks a live sample nor changes the database.
