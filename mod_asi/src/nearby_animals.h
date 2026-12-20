@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <type_traits>
 
 namespace nearby {
 constexpr int pool_limit = 32;
@@ -23,6 +24,7 @@ struct Animal {
     std::uint32_t species = 0;
     Point position{};
     int quality = -1;
+    int compendium_observed = -1;
     double distance = 0;
 };
 struct Sample {
@@ -52,13 +54,15 @@ inline bool append_sample(char* core, std::size_t capacity, std::size_t size,
     return true;
 }
 
-template <class Enumerate, class Inspect, class CheckStory, class Clock>
+template <class Enumerate, class Inspect, class CheckStory, class Clock,
+          class Observe = std::nullptr_t>
 Sample scan(Point origin, int player, std::uint64_t start, Enumerate enumerate, Inspect inspect,
-            CheckStory in_story, Clock now) {
+            CheckStory in_story, Clock now, Observe observe = nullptr) {
     Sample result{};
     if (!valid(origin) || player <= 0 || !in_story())
         return result;
     std::array<int, pool_limit> handles{};
+    std::array<int, result_limit> retained{};
     const int count = enumerate(handles.data(), pool_limit);
     if (count < 0 || count > pool_limit || now() - start >= budget_ms)
         return result;
@@ -84,10 +88,20 @@ Sample scan(Point origin, int player, std::uint64_t start, Enumerate enumerate, 
         if (index == result_limit) continue;
         if (result.size < result_limit) ++result.size;
         std::move_backward(first + index, first + result.size - 1, first + result.size);
+        std::move_backward(retained.begin() + index, retained.begin() + result.size - 1,
+                           retained.begin() + result.size);
+        retained[index] = handle;
         result.animals[index] = candidate;
     }
     if (!in_story() || (inspected == 0 && count != 0 && now() - start >= budget_ms))
         return Sample{};
+    if constexpr (!std::is_same_v<Observe, std::nullptr_t>) {
+        for (std::size_t i = 0; i < result.size && now() - start < budget_ms; ++i) {
+            const int observed = observe(retained[i]);
+            if (observed == 0 || observed == 1) result.animals[i].compendium_observed = observed;
+        }
+        if (!in_story()) return Sample{};
+    }
     result.available = true;
     result.captured_ms = start;
     return result;
