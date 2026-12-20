@@ -14,6 +14,7 @@
 #include <string.h>
 #include <math.h>
 #include "bridge_http.h"
+#include "snapshot_store.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -51,24 +52,20 @@ static volatile LONG    g_running = 1;
 static volatile LONG    g_scriptMainActive = 0;
 static volatile LONG    g_inTick = 0;
 static LONG             g_server_started = 0;
-static LONG             g_cs_initialized = 0;
-static CRITICAL_SECTION g_cs;
 static SOCKET           g_listen_sock = INVALID_SOCKET;
 static ULONGLONG        g_lastTickMs = 0;
 static bool             g_scriptWaitHooked = false;
 static uint8_t          g_origScriptWaitBytes[16] = {0};
 
-extern "C" {
-__declspec(dllexport) char g_json_buf[16384] = "{\"bridge\":\"initializing\",\"bridge_active\":true,\"in_game\":false}";
+struct SnapshotLock {
+    SRWLOCK value = SRWLOCK_INIT;
+    void lock() { AcquireSRWLockExclusive(&value); }
+    void unlock() { ReleaseSRWLockExclusive(&value); }
+};
 
-// Legacy pending waypoint command; HTTP access is read-only
-__declspec(dllexport) volatile LONG g_pending_wp = 0;
-__declspec(dllexport) float g_wp_x = 0.0f;
-__declspec(dllexport) float g_wp_y = 0.0f;
-__declspec(dllexport) float g_wp_z = 0.0f;
-}
-static bool g_gps_route_active = false;
-static int g_gps_refresh_ticks = 0;
+static constexpr size_t SNAPSHOT_CAPACITY = 16384;
+static SnapshotStore<SnapshotLock, SNAPSHOT_CAPACITY> g_snapshots;
+
 static int g_chal_refresh_ticks = 0;
 
 static const int SERVER_PORT = 28999;
@@ -639,11 +636,6 @@ static bool SendAll(SOCKET client, const char* data, int count) {
     return true;
 }
 
-// Accessed only while holding g_cs with the payload.
-static unsigned long long g_snapshot_sequence = 0;
-static unsigned long long g_snapshot_unix_ms = 0;
-static unsigned long long g_snapshot_generation = 0;
-
 static unsigned long long CaptureFileTime() {
     FILETIME time;
     GetSystemTimeAsFileTime(&time);
@@ -673,19 +665,19 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
             break;
         }
     }
-    char body[sizeof(g_json_buf) + 1024];
+    char body[SNAPSHOT_CAPACITY + 1024];
     const char* reason = nullptr;
     switch (status) {
-    case 200:
+    case 200: {
         reason = "OK";
-        EnterCriticalSection(&g_cs);
+        const auto snapshot = g_snapshots.read();
         snprintf(body, sizeof(body),
             "{\"schema_version\":1,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
             "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
-            static_cast<unsigned long>(GetCurrentProcessId()), g_snapshot_generation,
-            g_snapshot_sequence, g_snapshot_unix_ms, g_snapshot_sequence ? g_json_buf : "null");
-        LeaveCriticalSection(&g_cs);
+            static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
+            snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
         break;
+    }
     case 403: reason = "Forbidden"; break;
     case 404: reason = "Not Found"; break;
     case 431: reason = "Request Header Fields Too Large"; break;
@@ -776,72 +768,13 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
     return 0;
 }
 
-static void ClearGpsMultiRoute() {
-    // MAP::SET_GPS_MULTI_ROUTE_RENDER(0)
-    fn_nativeInit(0x4426D65E029A4DC0ULL);
-    fn_nativePush64(0);
-    fn_nativeCall();
-
-    // MAP::CLEAR_GPS_MULTI_ROUTE()
-    fn_nativeInit(0x9E0AB9AAEE87CE28ULL);
-    fn_nativeCall();
-
-    g_gps_route_active = false;
-    g_gps_refresh_ticks = 0;
-}
-
-static void ApplyGpsMultiRoute() {
-    fn_nativeInit(0x9E0AB9AAEE87CE28ULL); // MAP::CLEAR_GPS_MULTI_ROUTE
-    fn_nativeCall();
-
-    fn_nativeInit(0x3D3D15AF7BCAAF83ULL); // MAP::START_GPS_MULTI_ROUTE
-    fn_nativePush64((UINT64)joaat("COLOR_WAYPOINT"));
-    fn_nativePush64(1);
-    fn_nativePush64(1);
-    fn_nativeCall();
-
-    fn_nativeInit(0x64C59DD6834FA942ULL); // MAP::ADD_POINT_TO_GPS_MULTI_ROUTE
-    fn_nativePush64(pack_float(g_wp_x));
-    fn_nativePush64(pack_float(g_wp_y));
-    fn_nativePush64(pack_float(g_wp_z));
-    fn_nativePush64(0);
-    fn_nativeCall();
-
-    fn_nativeInit(0x4426D65E029A4DC0ULL); // MAP::SET_GPS_MULTI_ROUTE_RENDER
-    fn_nativePush64(1);
-    fn_nativeCall();
-}
-
-static bool ProcessPendingWaypoint() {
-    if (InterlockedCompareExchange(&g_pending_wp, 0, 1) == 1) {
-        ClearGpsMultiRoute();
-
-        // MAP::SET_WAYPOINT_OFF()
-        fn_nativeInit(0xFA8C41E8020D3439ULL);
-        fn_nativeCall();
-
-        if (fabsf(g_wp_x) < 0.01f && fabsf(g_wp_y) < 0.01f) {
-            return false;
-        }
-
-        ApplyGpsMultiRoute();
-
-        g_gps_route_active = true;
-        g_gps_refresh_ticks = 0;
-        return true;
-    }
-    return false;
-}
-
 static void TickTelemetryOnce() {
     if (InterlockedCompareExchange(&g_inTick, 1, 0) != 0) return;
-
-    bool just_set_wp = ProcessPendingWaypoint();
 
     int playerId = call_int_0(0x217E9DC48139933DULL);      // PLAYER::PLAYER_ID
     int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
 
-    static char local_buf[16384];
+    static char local_buf[SNAPSHOT_CAPACITY];
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
         snprintf(local_buf, sizeof(local_buf),
                  "{\"bridge_active\":true,\"in_game\":false,\"message\":\"Player ped not active yet (loading/menu)\"}");
@@ -877,16 +810,6 @@ static void TickTelemetryOnce() {
             if (wp_active) {
                 call_vec3_0(0x29B30D07C3F7873BULL, &wpx, &wpy, &wpz);                    // _GET_WAYPOINT_COORDS
             }
-            if (g_gps_route_active && !just_set_wp) {
-                float dx_wp = px - g_wp_x, dy_wp = py - g_wp_y;
-                if (wp_active != 0 || sqrtf(dx_wp * dx_wp + dy_wp * dy_wp) < 45.0f) {
-                    ClearGpsMultiRoute();
-                } else if (++g_gps_refresh_ticks >= 15) {
-                    g_gps_refresh_ticks = 0;
-                    ApplyGpsMultiRoute();
-                }
-            }
-
             // Horse telemetry
             int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);         // IS_PED_ON_MOUNT
             int mount = call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed);            // GET_MOUNT
@@ -1059,13 +982,8 @@ static void TickTelemetryOnce() {
             );
     }
 
-    EnterCriticalSection(&g_cs);
-    snprintf(g_json_buf, sizeof(g_json_buf), "%s", local_buf);
     const auto stamp = CaptureFileTime();
-    if (!g_snapshot_sequence) g_snapshot_generation = stamp;
-    g_snapshot_unix_ms = (stamp - 116444736000000000ULL) / 10000;
-    ++g_snapshot_sequence;
-    LeaveCriticalSection(&g_cs);
+    g_snapshots.publish(local_buf, (stamp - 116444736000000000ULL) / 10000, stamp);
 
     InterlockedExchange(&g_inTick, 0);
 }
@@ -1178,10 +1096,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
         g_hModule = hModule;
-        if (!g_cs_initialized) {
-            InitializeCriticalSection(&g_cs);
-            g_cs_initialized = 1;
-        }
         InitBridge(hModule);
         if (InterlockedCompareExchange(&g_server_started, 1, 0) == 0) {
             HANDLE hThread = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);

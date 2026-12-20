@@ -25,8 +25,8 @@
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
-  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. Legacy implementation removal is tracked separately. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
-  2. **Non-Invasive Process Bridge (Fallback):** Automatically falls back to Windows Toolhelp process/window inspection and GDI/Win32 screen capture when the `.asi` bridge is not present.
+  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. The ASI publishes a synchronized snapshot, with no shared memory export or external write path. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
+  2. **Non-Invasive Process Bridge (Fallback):** Reports Windows process and window metadata only when the ASI is unavailable.
 
 ---
 
@@ -37,15 +37,15 @@
 |                           Red Dead Redemption 2 (PC)                              |
 |                                                                                   |
 |  [ RDR2_MCP_Bridge.asi (ScriptHookRDR2) ]          [ RDR2.exe Process & Window ]  |
-|   Exported Shared State + HTTP (:28999)                  GDI/Win32 Capture        |
+|   Synchronized Snapshot + HTTP (:28999)                  Process metadata        |
 +-----------------------------------------------------------------------------------+
                              ▲                                    ▲
-                             │ Win32 Memory (PE Exports) / HTTP   │ Win32 API
+                             │ Authenticated loopback HTTP      │ Win32 API
                              ▼                                    ▼
 +-----------------------------------------------------------------------------------+
 |                             rdr2-mcp Python Server                                |
 |                                                                                   |
-|  - Dynamic PE Export RVA Bridge (Direct Memory / HTTP + Win32 Fallback)           |
+|  - Read-only HTTP snapshots and process status                                    |
 |  - Live Trackers (Challenges, Camp Upgrades, Trinkets & Talismans)                |
 |  - Offline RDR2 Encyclopedia (Hunting, Satchels, Trinkets, Camp Upgrades)         |
 |  - Standard Model Context Protocol (MCP 2024-11-05 Stdio Transport)               |
