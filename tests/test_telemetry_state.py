@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
-from mcp_server.telemetry_state import TelemetryReader
+from mcp_server.telemetry_state import VERSION, TelemetryReader
 
 
 class TestTelemetryReader(unittest.TestCase):
@@ -17,7 +17,7 @@ class TestTelemetryReader(unittest.TestCase):
         self.epoch += ms
 
     def sample(self, seq=1, producer="99-1234567", **changes):
-        sample = {"schema_version": 1, "producer_id": producer, "sequence": seq,
+        sample = {"schema_version": VERSION, "producer_id": producer, "sequence": seq,
                   "captured_at_unix_ms": self.epoch, "telemetry": {"n": seq}}
         return {**sample, **changes}
 
@@ -37,7 +37,7 @@ class TestTelemetryReader(unittest.TestCase):
         self.fetch.return_value = self.sample()
         self.reader.read()
         self.tick(2001)
-        self.assertEqual(self.reader.read(), ({"state": "stale", "schema_version": 1,
+        self.assertEqual(self.reader.read(), ({"state": "stale", "schema_version": VERSION,
                                                "reconnected": False}, None))
 
     def test_uses_monotonic_clock_when_wall_clock_does_not_advance(self):
@@ -88,6 +88,26 @@ class TestTelemetryReader(unittest.TestCase):
                 health, data = self.reader.read()
                 self.assertEqual(health["state"], state)
                 self.assertIsNone(data)
+
+    def test_unknown_story_mode_clears_live_payload(self):
+        old = self.sample()
+        self.fetch.return_value = old
+        self.assertEqual(self.reader.read()[1], {"n": 1})
+        self.tick(300)
+        denial = self.sample(seq=2, telemetry=None)
+        self.fetch.return_value = denial
+        health, data = self.reader.read()
+        self.assertEqual(health["state"], "unverified_mode")
+        self.assertIsNone(data)
+        self.tick(300)
+        self.fetch.return_value = old
+        self.assertIsNone(self.reader.read()[1])
+        self.tick(300)
+        self.fetch.return_value = {**denial, "telemetry": {"n": 2}}
+        self.assertIsNone(self.reader.read()[1])
+        self.tick(300)
+        self.fetch.return_value = self.sample(seq=3)
+        self.assertEqual(self.reader.read()[1], {"n": 3})
 
     def test_rejects_reordered_sequence_and_changed_timestamp(self):
         self.fetch.return_value = self.sample(seq=8)
