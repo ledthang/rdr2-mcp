@@ -1,4 +1,5 @@
 #include "story_mode.h"
+#include "story_cache.h"
 #include "horse_cargo.h"
 #include <cstring>
 #include <optional>
@@ -15,6 +16,21 @@ static_assert(!allow_story_sample(B::No, B::Unknown, B::No, B::Yes));
 static_assert(!allow_story_sample(B::No, B::No, B::Unknown, B::Yes));
 static_assert(!allow_story_sample(B::No, B::No, B::No, B::Unknown));
 static_assert(!allow_story_sample(B::No, B::No, B::No, B::No));
+constexpr bool cache_regression() {
+    story_cache::Refresh cache;
+    const story_cache::Identity arthur{0, 100}, john{0, 200}, other{1, 200};
+    if (!cache.needs_refresh(arthur, 1)) return false;
+    for (int i = 0; i < 4; ++i)
+        if (cache.needs_refresh(arthur, 1)) return false;
+    if (!cache.needs_refresh(arthur, 1)) return false;
+    if (!cache.needs_refresh(john, 1) || !cache.needs_refresh(other, 1)) return false;
+    if (!cache.needs_refresh(other, -1) || cache.needs_refresh(other, -1)) return false;
+    cache.invalidate(); // final Story denial: same identity on reentry still refreshes
+    if (!cache.needs_refresh(other, -1) || cache.needs_refresh(other, -1)) return false;
+    if (!cache.needs_refresh({}, 1) || !cache.needs_refresh(other, 1)) return false;
+    return !arthur.matches(john) && !john.matches(other) && other.matches(other);
+}
+static_assert(cache_regression());
 int main() {
     char payload[768];
     int calls = 0;
