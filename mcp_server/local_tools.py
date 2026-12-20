@@ -24,6 +24,16 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
         from context_snapshot import build_context
         return build_context(bridge.get_full_status())
 
+    elif name == "rdr2_plan_activity":
+        from personal_planning import plan_activity
+        return plan_activity(bridge.get_full_status(), **arguments)
+
+    elif name == "rdr2_create_bookmark":
+        from personal_planning import create_bookmark
+        if arguments.get("confirm") is not True:
+            return {"state": "confirmation_required"}
+        return create_bookmark(bridge.get_full_status(), **arguments)
+
     elif name == "rdr2_get_current_location":
         from locations import current_location
         return current_location(bridge.get_full_status(), **arguments)
