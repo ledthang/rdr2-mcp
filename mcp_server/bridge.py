@@ -5,6 +5,8 @@ Connects to a running Red Dead Redemption 2 instance via:
 2. Windows process and window metadata (no telemetry fallback in MCP status)
 """
 
+from world_zones import resolve_world_zones
+
 import ctypes
 from typing import Dict, Any, Optional, Tuple
 
@@ -18,62 +20,12 @@ DEFAULT_HTTP_PORT = 28999
 RDR2_PROCESS_NAME = "RDR2.exe"
 RDR2_WINDOW_TITLE = "Red Dead Redemption 2"
 
-STATE_NAMES: Dict[int, str] = {
-    0xF2D2E4A4: "Ambarino",
-    0x00A55D60: "Lemoyne",
-    0xB32957A3: "New Hanover",
-    0x4A4BFEE7: "West Elizabeth",
-    0xB5AA074D: "Upper West Elizabeth",
-    0x8A606F74: "Lower West Elizabeth",
-    0x79E6A26B: "New Austin",
-}
-
-TOWN_NAMES: Dict[int, str] = {
-    0x1B6880B3: "Valentine",
-    0x197DEE02: "Strawberry",
-    0xE3CDCF62: "Emerald Ranch",
-    0x79FF6291: "Rhodes",
-    0xD25EC74F: "Saint Denis",
-    0x00704B67: "Annesburg",
-    0x7EBD16BD: "Van Horn",
-    0x3EC4B1F5: "Blackwater",
-    0xCBFCD82E: "Wallace Station",
-    0x91A7512E: "Cornwall Kerosene & Tar",
-}
-
-DISTRICT_NAMES: Dict[int, str] = {
-    0x07D4FF5F: "The Heartlands",
-    0x3108C492: "Big Valley",
-    0x6D67801E: "Cumberland Forest",
-    0x62162401: "Grizzlies West",
-    0xF8D68DC1: "Grizzlies East",
-    0xCC7C3314: "Scarlett Meadows",
-    0x78BFE1AC: "Bayou Nwa",
-    0x4DFA0B50: "Bluewater Marsh",
-    0x0AA5F25D: "Roanoke Ridge",
-    0x6467EF09: "Tall Trees",
-    0x1C68EA97: "Great Plains",
-}
-
 WEAPON_HASH_FALLBACK: Dict[str, str] = {
     "0xF6687C5A": "Binoculars",
 }
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
-
-def _decode_zone_hash(hash_val: Any, mapping: Dict[int, str]) -> Optional[str]:
-    """Decode a 32-bit unsigned RDR2 zone hash into a readable name."""
-    if not hash_val:
-        return None
-    try:
-        h = int(hash_val, 16) if isinstance(hash_val, str) else int(hash_val)
-    except (ValueError, TypeError):
-        return str(hash_val)
-    if h == 0:
-        return None
-    return mapping.get(h, f"0x{h:08X}")
-
 
 def _nearest_landmark(x: float, y: float) -> Optional[Dict[str, Any]]:
     """Return an explicitly unverified nearest XY candidate, if available."""
@@ -110,9 +62,7 @@ class RDR2Bridge:
             if isinstance(active_wep, str) and active_wep in WEAPON_HASH_FALLBACK:
                 player["active_weapon"] = WEAPON_HASH_FALLBACK[active_wep]
         if isinstance(world, dict):
-            world["state"] = _decode_zone_hash(world.get("state_hash"), STATE_NAMES)
-            world["town"] = _decode_zone_hash(world.get("town_hash"), TOWN_NAMES)
-            world["district"] = _decode_zone_hash(world.get("district_hash"), DISTRICT_NAMES)
+            world.update(resolve_world_zones(world))
             coords = player.get("coords") if isinstance(player, dict) else None
             if isinstance(coords, dict) and "x" in coords and "y" in coords:
                 world["nearest_landmark"] = _nearest_landmark(coords["x"], coords["y"])
