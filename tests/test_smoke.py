@@ -54,6 +54,7 @@ class SmokeTests(unittest.TestCase):
                 p.write_bytes(b"fixture")
             (server / ".env").write_text("synthetic")
             (server / "data/satchels.v1.json").write_text("dataset")
+            (server / "data/horses.v1.json").write_text("horse dataset")
             (server / "data/snapshot.json").write_text("private fixture")
             (server / "data/runtime.sqlite").write_text("private database")
             first = package(root, asi, root / "first")
@@ -66,7 +67,8 @@ class SmokeTests(unittest.TestCase):
             with ZipFile(first) as archive:
                 self.assertEqual(archive.namelist(), [
                     "LICENSE", "RDR2_MCP_Bridge.asi", "README.md",
-                    "docs/RDR2-HASHDATABASE-LICENSE.txt", "docs/RUNBOOK.md", "mcp_server/data/satchels.v1.json",
+                    "docs/RDR2-HASHDATABASE-LICENSE.txt", "docs/RUNBOOK.md",
+                    "mcp_server/data/horses.v1.json", "mcp_server/data/satchels.v1.json",
                     "mcp_server/requirements.txt", "mcp_server/server.py",
                 ])
 

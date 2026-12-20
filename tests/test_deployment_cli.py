@@ -52,6 +52,8 @@ class DeploymentTests(unittest.TestCase):
         with ZipFile(archive) as bundle:
             name = "docs/RDR2-HASHDATABASE-LICENSE.txt"
             self.assertEqual(bundle.read(name), (source / name).read_bytes())
+            dataset = "mcp_server/data/horses.v1.json"
+            self.assertEqual(bundle.read(dataset), (source / dataset).read_bytes())
 
     def test_rejects_hash_mismatch_duplicate_and_path_escape(self):
         self.package()

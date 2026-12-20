@@ -68,7 +68,8 @@ def package_report(archive, checksum, *, installed_asi=None, installed_server=No
                         stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFREG)
                         or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)
                         or not (name in REQUIRED or MEMBER.fullmatch(name)
-                                or name in ("mcp_server/locations.json", "mcp_server/data/satchels.v1.json"))):
+                                or name in ("mcp_server/locations.json", "mcp_server/data/satchels.v1.json",
+                                            "mcp_server/data/horses.v1.json"))):
                     raise DiagnosticError("Unexpected, duplicate, or unsafe package entry.")
                 names.add(key)
                 total += entry.file_size
