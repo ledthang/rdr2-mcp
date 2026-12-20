@@ -86,3 +86,16 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(names(await off.list_tools()) & gps)
         self.assertFalse(names(await offline.list_tools()) & gps)
         self.assertEqual(names(await on.list_tools()) - names(await off.list_tools()), gps)
+
+    def test_capture_diagnostic_worker_failures(self):
+        import subprocess
+        import window_capture as wc
+        with patch.object(wc.subprocess, "CREATE_NO_WINDOW", 0, create=True):
+            for code, reason in ((2, "foreground_or_window_invalid"), (3, "render_failed"),
+                                 (4, "frame_rejected"), (1, "worker_failed")):
+                with patch.object(wc.subprocess, "run", return_value=subprocess.CompletedProcess([], code, b"")):
+                    self.assertEqual(wc.capture_diagnostic(123), (None, reason))
+            with patch.object(wc.subprocess, "run", side_effect=subprocess.TimeoutExpired([], 4)):
+                self.assertEqual(wc.capture_diagnostic(123), (None, "timeout"))
+            with patch.object(wc.subprocess, "run", side_effect=OSError):
+                self.assertEqual(wc.capture_diagnostic(123), (None, "worker_start_failed"))
