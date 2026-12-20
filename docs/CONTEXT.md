@@ -16,8 +16,13 @@ State semantics:
 Some native readers refresh less often than the enclosing snapshot. The enclosing
 sample identity is not a claim that every read has the same native execution time.
 The API revision is not a build SHA or a claim about the installed game version.
-Diagnostic mode and offline replay remain separate opt-in paths; they cannot be
-merged into live context's sample. Future readers can add section capabilities.
+`auxiliary_capabilities` describes this server separately from live data:
+- `native_diagnostics` is `registered` only for opt-in authenticated live HTTP;
+  this does not imply native probes are enabled or currently available.
+- `live_snapshot_recording` is `configured` only while a recorder is configured;
+  this does not imply a successful write or expose the database path.
+- `historical_replay` is `offline_cli` (see [runbook](RUNBOOK.md)); history never
+  supplies live sections. The context call does not poll diagnostics or read history.
 
 Live validation debt: install the matching ASI and Python package, compare
 `rdr2_context` sample metadata with `rdr2_status`, verify active/inactive horse,
