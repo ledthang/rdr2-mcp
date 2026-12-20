@@ -6,11 +6,8 @@ Connects to a running Red Dead Redemption 2 instance via:
 """
 
 import os
-import sys
 import math
 import time
-import json
-import struct
 import ctypes
 from typing import Dict, Any, Optional, Tuple
 from pathlib import Path
@@ -105,52 +102,6 @@ user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
 gdi32 = ctypes.windll.gdi32
 
-_k32_mem = ctypes.WinDLL("kernel32", use_last_error=True)
-_k32_mem.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
-_k32_mem.OpenProcess.restype = ctypes.c_void_p
-_k32_mem.CloseHandle.argtypes = [ctypes.c_void_p]
-_k32_mem.CloseHandle.restype = ctypes.c_int
-_k32_mem.ReadProcessMemory.argtypes = [
-    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
-]
-_k32_mem.ReadProcessMemory.restype = ctypes.c_int
-_k32_mem.WriteProcessMemory.argtypes = [
-    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
-]
-_k32_mem.WriteProcessMemory.restype = ctypes.c_int
-_k32_mem.CreateToolhelp32Snapshot.argtypes = [ctypes.c_ulong, ctypes.c_ulong]
-_k32_mem.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-
-ASI_MODULE_NAME = "rdr2_mcp_bridge.asi"
-ASI_DEFAULT_BASE = 0x6F360000
-ASI_RVA_JSON_BUF = 0x9010
-ASI_RVA_WP_X = 0x11164
-ASI_RVA_WP_Y = 0x11168
-ASI_RVA_PENDING_WP = 0x11170
-ASI_RVA_WP_Z = 0x11174
-
-
-class MODULEENTRY32W(ctypes.Structure):
-    _fields_ = [
-        ("dwSize", ctypes.c_ulong),
-        ("th32ModuleID", ctypes.c_ulong),
-        ("th32ProcessID", ctypes.c_ulong),
-        ("GlblcntUsage", ctypes.c_ulong),
-        ("ProccntUsage", ctypes.c_ulong),
-        ("modBaseAddr", ctypes.c_void_p),
-        ("modBaseSize", ctypes.c_ulong),
-        ("hModule", ctypes.c_void_p),
-        ("szModule", ctypes.c_wchar * 256),
-        ("szExePath", ctypes.c_wchar * 260),
-    ]
-
-
-_k32_mem.Module32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MODULEENTRY32W)]
-_k32_mem.Module32FirstW.restype = ctypes.c_int
-_k32_mem.Module32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MODULEENTRY32W)]
-_k32_mem.Module32NextW.restype = ctypes.c_int
-
-
 def _decode_zone_hash(hash_val: Any, mapping: Dict[int, str]) -> Optional[str]:
     """Decode a 32-bit unsigned RDR2 zone hash into a readable name."""
     if not hash_val:
@@ -201,75 +152,6 @@ class RDR2Bridge:
         self._telemetry = TelemetryReader(lambda: fetch_status(self.port))
         self.last_known_pid = None
         self.last_known_hwnd = None
-        self._rva_cache: Dict[Tuple[int, int], Dict[str, int]] = {}
-
-    def _read_proc_bytes(self, h_proc: Any, addr: int, size: int) -> Optional[bytes]:
-        buf = ctypes.create_string_buffer(size)
-        bytes_read = ctypes.c_size_t(0)
-        ok = _k32_mem.ReadProcessMemory(
-            h_proc,
-            ctypes.c_void_p(addr),
-            buf,
-            size,
-            ctypes.byref(bytes_read),
-        )
-        if not ok or bytes_read.value < size:
-            return None
-        return buf.raw[:size]
-
-    def _resolve_bridge_rvas(self, h_proc: Any, pid: int, base: int) -> Dict[str, int]:
-        """Resolve exported symbol RVAs from the loaded RDR2_MCP_Bridge.asi PE Export Directory,
-        falling back to legacy hardcoded RVAs for older pre-export builds."""
-        cache_key = (pid, base)
-        if cache_key in self._rva_cache:
-            return self._rva_cache[cache_key]
-
-        rvas = {
-            "g_json_buf": ASI_RVA_JSON_BUF,
-            "g_wp_x": ASI_RVA_WP_X,
-            "g_wp_y": ASI_RVA_WP_Y,
-            "g_wp_z": ASI_RVA_WP_Z,
-            "g_pending_wp": ASI_RVA_PENDING_WP,
-        }
-        try:
-            hdr = self._read_proc_bytes(h_proc, base, 0x1000)
-            if hdr and hdr[:2] == b"MZ":
-                pe_off = struct.unpack_from("<I", hdr, 0x3C)[0]
-                if pe_off + 0x100 <= len(hdr) and hdr[pe_off:pe_off + 4] == b"PE\x00\x00":
-                    opt_off = pe_off + 24
-                    magic = struct.unpack_from("<H", hdr, opt_off)[0]
-                    dd_off = opt_off + (112 if magic == 0x20B else 96)
-                    exp_rva, exp_size = struct.unpack_from("<II", hdr, dd_off)
-                    if exp_rva and exp_size:
-                        exp_dir = self._read_proc_bytes(h_proc, base + exp_rva, 40)
-                        if exp_dir:
-                            num_names, = struct.unpack_from("<I", exp_dir, 24)
-                            addr_rva, name_rva, ord_rva = struct.unpack_from("<III", exp_dir, 28)
-                            if 0 < num_names <= 2048:
-                                names_tbl = self._read_proc_bytes(h_proc, base + name_rva, num_names * 4)
-                                ords_tbl = self._read_proc_bytes(h_proc, base + ord_rva, num_names * 2)
-                                if names_tbl and ords_tbl:
-                                    wanted = set(rvas.keys())
-                                    found: Dict[str, int] = {}
-                                    for i in range(num_names):
-                                        nrva = struct.unpack_from("<I", names_tbl, i * 4)[0]
-                                        raw_name = self._read_proc_bytes(h_proc, base + nrva, 32)
-                                        if not raw_name:
-                                            continue
-                                        nul = raw_name.find(b"\x00")
-                                        sym = (raw_name[:nul] if nul != -1 else raw_name).decode("ascii", errors="ignore")
-                                        if sym in wanted:
-                                            ord_idx = struct.unpack_from("<H", ords_tbl, i * 2)[0]
-                                            frva_bytes = self._read_proc_bytes(h_proc, base + addr_rva + ord_idx * 4, 4)
-                                            if frva_bytes:
-                                                found[sym] = struct.unpack("<I", frva_bytes)[0]
-                                    if found:
-                                        rvas.update(found)
-        except Exception:
-            pass
-
-        self._rva_cache[cache_key] = rvas
-        return rvas
 
     def _enrich_telemetry(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Decode zone hashes, weapon fallback hashes, and nearest landmark."""
@@ -291,133 +173,6 @@ class RDR2Bridge:
                     if world["town"]:
                         player["town"] = world["town"]
         return data
-
-    def _find_bridge_module_base(self, pid: int) -> int:
-        """Locate RDR2_MCP_Bridge.asi base address in target process, or fall back to default."""
-        TH32CS_SNAPMODULE = 0x00000008
-        TH32CS_SNAPMODULE32 = 0x00000010
-        h_snap = _k32_mem.CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
-        if not h_snap or h_snap == -1 or h_snap == ctypes.c_void_p(-1).value:
-            return ASI_DEFAULT_BASE
-        try:
-            me = MODULEENTRY32W()
-            me.dwSize = ctypes.sizeof(MODULEENTRY32W)
-            if _k32_mem.Module32FirstW(h_snap, ctypes.byref(me)):
-                while True:
-                    if me.szModule.lower() == ASI_MODULE_NAME:
-                        return int(me.modBaseAddr or ASI_DEFAULT_BASE)
-                    if not _k32_mem.Module32NextW(h_snap, ctypes.byref(me)):
-                        break
-        finally:
-            _k32_mem.CloseHandle(h_snap)
-        return ASI_DEFAULT_BASE
-
-    def check_memory_bridge(self, pid: Optional[int] = None) -> Optional[Dict[str, Any]]:
-        """Read live ScriptHook telemetry directly from RDR2_MCP_Bridge.asi memory."""
-        if not pid:
-            proc = self.find_game_process()
-            if not proc:
-                return None
-            pid = proc["pid"]
-
-        PROCESS_VM_READ = 0x0010
-        h_proc = _k32_mem.OpenProcess(PROCESS_VM_READ, 0, pid)
-        if not h_proc:
-            return None
-        try:
-            base = self._find_bridge_module_base(pid)
-            rvas = self._resolve_bridge_rvas(h_proc, pid, base)
-            buf = ctypes.create_string_buffer(16384)
-            bytes_read = ctypes.c_size_t(0)
-            ok = _k32_mem.ReadProcessMemory(
-                h_proc,
-                ctypes.c_void_p(base + rvas["g_json_buf"]),
-                buf,
-                16384,
-                ctypes.byref(bytes_read),
-            )
-            if not ok or bytes_read.value == 0:
-                return None
-            raw_bytes = buf.raw
-            nul = raw_bytes.find(b"\x00")
-            if nul != -1:
-                raw_bytes = raw_bytes[:nul]
-            text = raw_bytes.decode("utf-8", errors="ignore").strip()
-            if not text.startswith("{"):
-                return None
-            data = json.loads(text)
-            if isinstance(data, dict) and data.get("bridge_active"):
-                return self._enrich_telemetry(data)
-        except Exception:
-            return None
-        finally:
-            _k32_mem.CloseHandle(h_proc)
-        return None
-
-    def set_waypoint_memory(self, x: float, y: float, z: float = 0.0) -> Dict[str, Any]:
-        """Write waypoint coordinates directly into RDR2_MCP_Bridge.asi memory."""
-        proc = self.find_game_process()
-        if not proc:
-            return {"success": False, "error": "RDR2.exe process not running."}
-        pid = proc["pid"]
-
-        PROCESS_VM_OPERATION = 0x0008
-        PROCESS_VM_READ = 0x0010
-        PROCESS_VM_WRITE = 0x0020
-        h_proc = _k32_mem.OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, 0, pid)
-        if not h_proc:
-            err = ctypes.get_last_error()
-            return {"success": False, "error": f"OpenProcess failed (Win32 error {err})."}
-
-        try:
-            base = self._find_bridge_module_base(pid)
-            rvas = self._resolve_bridge_rvas(h_proc, pid, base)
-            written = ctypes.c_size_t(0)
-            writes = [
-                (base + rvas["g_wp_x"], struct.pack("<f", float(x))),
-                (base + rvas["g_wp_y"], struct.pack("<f", float(y))),
-                (base + rvas["g_wp_z"], struct.pack("<f", float(z))),
-                (base + rvas["g_pending_wp"], struct.pack("<i", 1)),
-            ]
-            for addr, payload in writes:
-                c_buf = ctypes.create_string_buffer(payload, len(payload))
-                ok = _k32_mem.WriteProcessMemory(
-                    h_proc,
-                    ctypes.c_void_p(addr),
-                    c_buf,
-                    len(payload),
-                    ctypes.byref(written),
-                )
-                if not ok or written.value != len(payload):
-                    err = ctypes.get_last_error()
-                    return {"success": False, "error": f"WriteProcessMemory failed at {hex(addr)} (Win32 error {err})."}
-
-            # Verify ScriptMain picks up g_pending_wp (resets to 0) within ~0.5s
-            consumed = False
-            pending_buf = ctypes.create_string_buffer(4)
-            bytes_read = ctypes.c_size_t(0)
-            for _ in range(10):
-                time.sleep(0.06)
-                if _k32_mem.ReadProcessMemory(
-                    h_proc,
-                    ctypes.c_void_p(base + rvas["g_pending_wp"]),
-                    pending_buf,
-                    4,
-                    ctypes.byref(bytes_read),
-                ) and bytes_read.value == 4:
-                    val = struct.unpack("<i", pending_buf.raw)[0]
-                    if val == 0:
-                        consumed = True
-                        break
-
-            return {
-                "success": True,
-                "module_base": hex(base),
-                "consumed_by_script": consumed,
-                "detail": "ScriptMain consumed waypoint" if consumed else "queued (waiting for script tick)",
-            }
-        finally:
-            _k32_mem.CloseHandle(h_proc)
 
     def find_game_process(self) -> Optional[Dict[str, Any]]:
         """Locate RDR2.exe via Windows Toolhelp snapshot."""
@@ -601,57 +356,3 @@ class RDR2Bridge:
             }
 
         return {"success": False, "error": f"Capture failed: {res.stderr.decode('utf-8', errors='ignore')}"}
-
-    def send_game_action(self, action: str) -> Dict[str, Any]:
-        """Inject virtual keyboard actions into the RDR2 game process."""
-        # VK Codes
-        VK_MAP = {
-            "whistle": 0x48,     # H
-            "calm": 0x47,        # G
-            "brush": 0x42,       # B
-            "dead_eye": 0x14,    # CapsLock
-            "map": 0x4D,         # M
-            "log": 0x4C,         # L
-            "journal": 0x4A,     # J
-            "satchel": 0x42,     # B
-            "reload": 0x52,      # R
-            "melee": 0x46,       # F
-            "cover": 0x51,       # Q
-            "mount": 0x45,       # E
-            "hitch": 0x54,       # T
-            "cinematic": 0x56,   # V
-            "rampage": 0x74,     # F5
-            "screenshot": 0x7B,  # F12
-            "pause": 0x1B        # ESC
-        }
-
-        action_clean = action.lower().strip()
-        vk_code = VK_MAP.get(action_clean)
-
-        if not vk_code:
-            return {
-                "success": False,
-                "error": f"Unknown action '{action}'. Supported actions: {list(VK_MAP.keys())}"
-            }
-
-        hwnd = self.find_game_window()
-        if not hwnd:
-            return {"success": False, "error": "RDR2 game window not found."}
-
-        # Bring window to foreground
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.05)
-
-        # Send WM_KEYDOWN and WM_KEYUP
-        WM_KEYDOWN = 0x0100
-        WM_KEYUP = 0x0101
-        user32.PostMessageW(hwnd, WM_KEYDOWN, vk_code, 0)
-        time.sleep(0.1)
-        user32.PostMessageW(hwnd, WM_KEYUP, vk_code, 0)
-
-        return {
-            "success": True,
-            "action": action_clean,
-            "vk_code": hex(vk_code),
-            "message": f"Successfully triggered '{action_clean}' in RDR2."
-        }
