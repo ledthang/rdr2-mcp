@@ -31,6 +31,7 @@ class SmokeTests(unittest.TestCase):
                         listing = await session.list_tools()
                         tools = {tool.name: tool for tool in listing.tools}
                         self.assertIn("rdr2_player_state", tools)
+                        self.assertIn("rdr2_context", tools)
                         self.assertNotIn("rdr2_send_input", tools)
                         self.assertNotIn("rdr2_set_waypoint", tools)
                         result = await session.call_tool("rdr2_encyclopedia", {"category": "satchels"})
