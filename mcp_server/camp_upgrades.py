@@ -112,7 +112,7 @@ CAMP_UPGRADE_CATALOG: Dict[str, Dict[str, Any]] = {
 
 def format_camp_upgrades(raw_camp: Dict[str, Any]) -> Dict[str, Any]:
     """Enrich raw native camp upgrade levels with names, prices, and remaining cost."""
-    if raw_camp.get("available") is not True or any(
+    if raw_camp.get("available") is not True or raw_camp.get("layout_build") != "1.0.1491.50" or any(
         not isinstance(raw_camp.get(key), dict) or
         type(raw_camp[key].get("raw")) is not int or
         not 1 <= raw_camp[key]["raw"] <= meta["max_level"] + 1
@@ -159,11 +159,16 @@ def format_camp_upgrades(raw_camp: Dict[str, Any]) -> Dict[str, Any]:
         formatted[key] = entry
 
     lodging_lvl = formatted["lodging"]["level"]
+    donated = raw_camp.get("camp_money_donated_raw")
+    donations = {"camp_money_donated_raw": donated, "units": "unverified"} if (
+        type(donated) is int and 0 <= donated <= 2**31 - 1
+    ) else None
     return {
         "available": True,
         "source": "experimental_story_mode_camp_globals",
-        "coverage": "ledger_upgrades_only",
-        "donations": None,
+        "coverage": "ledger_upgrades_and_donation_scalar" if donations is not None else "ledger_upgrades_only",
+        "layout_build": "1.0.1491.50",
+        "donations": donations,
         "pearson_crafting": None,
         "cost_basis": "reference_prices",
         "total_upgrades_purchased": total_purchased,

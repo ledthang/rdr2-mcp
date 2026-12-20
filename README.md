@@ -167,7 +167,10 @@ The confirmation argument is a client convention, not proof of human approval.
   chapter 2+ or opt-in. This is not an automatic save-aware spoiler filter.
 - Camp ledger globals are build-dependent and disabled by default. Only for
   experimental validation, set `RDR2_ENABLE_EXPERIMENTAL_CAMP=1` in the game
-  environment. Unknown/invalid data does not produce a remaining-cost estimate.
+  environment. Reads are limited to the exact RDR2.exe file version 1.0.1491.50.
+  Unknown or invalid data does not produce a remaining-cost estimate. The
+  separate ledger donation scalar is reported in raw units only; Pearson ownership
+  and crafting progress remain unavailable. See [source evidence](https://github.com/ledthang/rdr2-mcp/blob/main/docs/CAMP-LEDGER.md).
 
 ### Experimental Story Mode GPS route (local stdio or opt-in live HTTP)
 

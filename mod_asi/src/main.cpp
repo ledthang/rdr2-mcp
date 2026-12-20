@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include <math.h>
 #include <cmath>
 #include "bridge_http.h"
@@ -25,6 +26,7 @@
 #include "story_mode.h"
 #include "horse_identity.h"
 #include "story_cache.h"
+#include "camp_ledger.h"
 #include "horse_cargo.h"
 #include "satchel_count.h"
 #include "waypoint_wire.h"
@@ -86,6 +88,7 @@ static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots
 static std::atomic<bool> g_diagnostics_enabled{false};
 static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
+static bool g_camp_ledger_enabled = false;
 static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
@@ -494,59 +497,13 @@ static const ChallengeGoal CHALLENGE_GOALS[] = {
     {8, 10, "ACW_WEAP_RANK_10_BEAR"}
 };
 
-static int ReadGlobalInt(int globalId) {
-    if (!fn_getGlobalPtr) return -1;
-    UINT64* ptr = fn_getGlobalPtr(globalId);
-    if (!ptr) return -1;
-    return (int)(int64_t)(*ptr);
-}
-
 static void BuildCampUpgradesJson(char* out_buf, size_t out_size) {
-    char enable[2]{};
-    if (GetEnvironmentVariableA("RDR2_ENABLE_EXPERIMENTAL_CAMP", enable, sizeof(enable)) != 1 || enable[0] != '1') {
-        snprintf(out_buf, out_size, "{\"available\":false}");
-        return;
-    }
-    // Verified from RDR2 1491.50 camp_horseshoeoverlook.ysc (Global_40.f_4283.f_313..f_322)
-    // Raw script values are 1-based (1 = base/unpurchased, 2 = Tier 1, 3 = Tier 2, 4 = Tier 3)
-    const int BASE = 40 + 4283;
-    int raw_chickens = ReadGlobalInt(BASE + 313);
-    int raw_boat     = ReadGlobalInt(BASE + 314);
-    int raw_leather  = ReadGlobalInt(BASE + 315);
-    int raw_prov     = ReadGlobalInt(BASE + 318);
-    int raw_med      = ReadGlobalInt(BASE + 319);
-    int raw_ammo     = ReadGlobalInt(BASE + 320);
-    int raw_lodging  = ReadGlobalInt(BASE + 321);
-    int raw_horse    = ReadGlobalInt(BASE + 322);
-
-    auto to_level = [](int raw, int max_lvl) -> int {
-        if (raw <= 1) return 0;
-        int lvl = raw - 1;
-        return lvl > max_lvl ? max_lvl : lvl;
+    const auto read = [](int scalar) -> std::optional<std::uint32_t> {
+        const auto* slot = fn_getGlobalPtr ? fn_getGlobalPtr(scalar) : nullptr;
+        return slot ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(*slot)} : std::nullopt;
     };
-
-    snprintf(out_buf, out_size,
-        "{"
-        "\"available\":%s,"
-        "\"lodging\":{\"level\":%d,\"max_level\":3,\"raw\":%d},"
-        "\"provisions\":{\"level\":%d,\"max_level\":3,\"raw\":%d},"
-        "\"medicine\":{\"level\":%d,\"max_level\":3,\"raw\":%d},"
-        "\"munitions\":{\"level\":%d,\"max_level\":3,\"raw\":%d},"
-        "\"leather_working_tools\":{\"level\":%d,\"max_level\":1,\"raw\":%d},"
-        "\"horse_station\":{\"level\":%d,\"max_level\":1,\"raw\":%d},"
-        "\"chicken_coop\":{\"level\":%d,\"max_level\":1,\"raw\":%d},"
-        "\"boat\":{\"level\":%d,\"max_level\":1,\"raw\":%d}"
-        "}",
-        (fn_getGlobalPtr != nullptr && raw_lodging >= 0) ? "true" : "false",
-        to_level(raw_lodging, 3), raw_lodging,
-        to_level(raw_prov, 3), raw_prov,
-        to_level(raw_med, 3), raw_med,
-        to_level(raw_ammo, 3), raw_ammo,
-        to_level(raw_leather, 1), raw_leather,
-        to_level(raw_horse, 1), raw_horse,
-        to_level(raw_chickens, 1), raw_chickens,
-        to_level(raw_boat, 1), raw_boat
-    );
+    camp_ledger::build(out_buf, out_size, g_camp_ledger_enabled,
+        g_game_file_version_known ? g_game_file_version : nullptr, read);
 }
 
 struct TrinketQuery {
@@ -998,6 +955,8 @@ static void ResolveGameFileVersion() {
     wchar_t path[MAX_PATH]{};
     const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
     if (!length || length >= MAX_PATH) return;
+    const wchar_t* filename = wcsrchr(path, L'\\');
+    if (_wcsicmp(filename ? filename + 1 : path, L"RDR2.exe") != 0) return;
     DWORD ignored = 0;
     const DWORD size = GetFileVersionInfoSizeW(path, &ignored);
     static unsigned char data[64 * 1024];
@@ -1653,7 +1612,10 @@ static void ScriptMain() {
     char diagnostics_flag[2]{};
     g_diagnostics_enabled = GetEnvironmentVariableA("RDR2_ENABLE_DIAGNOSTICS", diagnostics_flag,
         sizeof(diagnostics_flag)) == 1 && diagnostics_flag[0] == '1';
-    if (g_diagnostics_enabled) ResolveGameFileVersion();
+    char camp_flag[2]{};
+    g_camp_ledger_enabled = GetEnvironmentVariableA("RDR2_ENABLE_EXPERIMENTAL_CAMP", camp_flag,
+        sizeof(camp_flag)) == 1 && camp_flag[0] == '1';
+    if (g_diagnostics_enabled || g_camp_ledger_enabled) ResolveGameFileVersion();
     char nearby_flag[2]{};
     g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
         sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
