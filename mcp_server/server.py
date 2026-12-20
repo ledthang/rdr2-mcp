@@ -11,7 +11,7 @@ import sys
 import threading
 from typing import Literal
 
-from pydantic import StrictInt
+from pydantic import StrictBool, StrictInt
 
 import uvicorn
 from mcp.server.fastmcp import FastMCP, Image
@@ -177,7 +177,7 @@ def register_history_summary(server: FastMCP):
 
     @server.tool(structured_output=False)
     def rdr2_compare_history(before_id: StrictInt, after_id: StrictInt, warnings: bool = False,
-                            confirm: bool = False) -> str:
+                            confirm: StrictBool = False) -> str:
         """Compare two explicitly selected historical telemetry IDs. Never reads the current game or records data."""
         return _text(compare_selected_history(store, before_id, after_id,
                                               warnings=warnings, confirm=confirm))

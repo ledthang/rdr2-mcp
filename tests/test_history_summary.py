@@ -7,6 +7,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_server"))
+from mcp.server.fastmcp.exceptions import ToolError
+
 from history_summary import compare_selected_history
 from server import build_server
 from snapshot_store import SnapshotStore
@@ -62,3 +64,14 @@ class HistorySummaryTests(unittest.IsolatedAsyncioTestCase):
                 result = await server.call_tool("rdr2_compare_history", {"before_id": 1, "after_id": 2, "confirm": True})
                 self.assertEqual(json.loads(result[0].text)["state"], "history_unavailable")
             self.assertFalse(db.exists())
+
+    async def test_string_confirmation_cannot_trigger_replay(self):
+        store = Mock()
+        with (patch.dict(os.environ, {"RDR2_ENABLE_MCP_HISTORY": "1"}),
+              patch("snapshot_store.SnapshotRecorder.from_env", return_value=Mock(store=store))):
+            server = build_server(local=True, port=8765)
+        for misleading in ("true", "yes", 1):
+            with self.assertRaises(ToolError):
+                await server.call_tool("rdr2_compare_history",
+                                       {"before_id": 1, "after_id": 2, "confirm": misleading})
+        store.replay.assert_not_called()
