@@ -175,21 +175,36 @@ class SnapshotStore:
             self._prune(conn, self.clock_ms())
             conn.commit()
 
-    def _record(self, kind, key, payload):
+    def _record(self, kind, key, payload, *, receipt=False):
         raw = _sanitize(payload)
         now = self.clock_ms()
         with closing(self._open()) as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if receipt:
+                old = conn.execute("""SELECT id, payload_json FROM snapshots
+                    WHERE record_key = ? AND kind = ? AND recorded_at_unix_ms > ?""",
+                    (key, kind, now - self.max_age_ms)).fetchone()
+                if old is not None:
+                    data = json.loads(old["payload_json"])
+                    if not isinstance(data, dict) or any(data.get(k) != payload[k] for k in
+                            ("producer_id", "sequence", "captured_at_unix_ms", "schema_version")):
+                        raise ValueError("Stored sample metadata differs")
+                    conn.commit()
+                    return False, old["id"]
             self._prune(conn, now)
             cursor = conn.execute("""INSERT OR IGNORE INTO snapshots
                 (recorded_at_unix_ms, kind, record_key, payload_json) VALUES (?, ?, ?, ?)""",
                                   (now, kind, key, raw))
             inserted = cursor.rowcount == 1
+            row_id = cursor.lastrowid if inserted else None
             self._prune(conn, now)
+            if receipt and (row_id is None or conn.execute(
+                    "SELECT 1 FROM snapshots WHERE id = ?", (row_id,)).fetchone() is None):
+                raise ValueError("No retained checkpoint")
             conn.commit()
-        return inserted
+        return (True, row_id) if receipt else inserted
 
-    def record_telemetry(self, health: dict, telemetry: dict) -> bool:
+    def record_telemetry(self, health: dict, telemetry: dict, *, receipt=False):
         """Record an accepted snapshot, after the bridge's current PID check."""
         producer = health.get("producer_id")
         sequence = health.get("sequence")
@@ -204,7 +219,7 @@ class SnapshotStore:
             return False
         payload = {"schema_version": schema, "producer_id": producer, "sequence": sequence,
                    "captured_at_unix_ms": captured_at, "telemetry": telemetry}
-        return self._record("telemetry", f"telemetry:{producer}:{sequence}", payload)
+        return self._record("telemetry", f"telemetry:{producer}:{sequence}", payload, receipt=receipt)
 
     def record_fixture(self, fixture: dict) -> bool:
         """Import an explicitly selected diagnostic JSON object; never mark it live."""
@@ -283,6 +298,23 @@ class SnapshotRecorder:
         except (OSError, ValueError, RuntimeError):
             LOGGER.warning("Snapshot recording disabled: invalid local database path")
             return cls()
+
+    def capture_checkpoint(self, health, telemetry):
+        if self.store is None:
+            return {"state": "checkpoint_unavailable"}
+        age = health.get("age_ms")
+        if health.get("state") != "connected" or type(age) is not int or not 0 <= age < 2000:
+            return {"state": "fresh_story_snapshot_required"}
+        try:
+            saved = self.store.record_telemetry(health, telemetry, receipt=True)
+        except (OSError, ValueError, sqlite3.Error, OverflowError, RecursionError):
+            return {"state": "checkpoint_unavailable"}
+        if not saved:
+            return {"state": "checkpoint_unavailable"}
+        inserted, snapshot_id = saved
+        self._last = (health.get("producer_id"), health.get("sequence"))
+        return {"state": "checkpoint_recorded" if inserted else "checkpoint_already_recorded",
+                "snapshot_id": snapshot_id, "historical": True}
 
     def observe(self, health, telemetry):
         if self.store is None or time.monotonic() < self._retry_after:

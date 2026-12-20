@@ -164,11 +164,13 @@ class RDR2Bridge:
             return (rect.left, rect.top, w, h)
         return None
 
-    def get_full_status(self) -> Dict[str, Any]:
+    def get_full_status(self, *, checkpoint=False) -> Dict[str, Any]:
         """Return process state and fresh, authenticated telemetry only."""
         proc = self.find_game_process()
         if not proc:
             health, _ = self._telemetry.disconnected()
+            if checkpoint:
+                return {"state": "fresh_story_snapshot_required"}
             self._inventory_changes.observe(health, None)
             return {
                 "running": False,
@@ -176,11 +178,14 @@ class RDR2Bridge:
                 "bridge_mode": "offline",
                 "telemetry_health": health,
             }
-        hwnd = self.find_game_window()
+        hwnd = self.find_game_window() if not checkpoint else None
         rect = self.get_window_rect(hwnd) if hwnd else None
         health, telemetry = self._telemetry.read()
         if telemetry is not None and not health.get("producer_id", "").startswith(f"{proc['pid']}-"):
             health, telemetry = self._telemetry.disconnected()
+        if checkpoint:
+            return (self._snapshot_recorder.capture_checkpoint(health, telemetry)
+                    if telemetry is not None else {"state": "fresh_story_snapshot_required"})
         if telemetry is not None:
             self._snapshot_recorder.observe(health, telemetry)
         changes = self._inventory_changes.observe(health, telemetry.get("player") if telemetry else None)
