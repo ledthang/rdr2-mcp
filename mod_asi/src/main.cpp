@@ -292,7 +292,14 @@ static const InventoryQuery INVENTORY_TABLE[] = {
     {"oregano", "CONSUMABLE_HERB_OREGANO"},
     {"creeping_thyme", "CONSUMABLE_HERB_CREEPING_THYME"},
     {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"},
-    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"}
+    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"},
+    {"raw_big_game_meat", "PROVISION_BIG_GAME_MEAT"},
+    {"raw_gristly_mutton", "PROVISION_GRISTLY_MUTTON"},
+    {"raw_mature_venison", "PROVISION_MATURE_VENISON"},
+    {"raw_prime_beef", "PROVISION_PRIME_BEEF"},
+    {"rabbit_pelt_standard", "PROVISION_RABBIT_PELT"},
+    {"rabbit_pelt_poor", "PROVISION_RABBIT_PELT_POOR"},
+    {"rabbit_pelt_perfect", "PROVISION_RABBIT_PELT_PRISTINE"}
 };
 
 struct ChallengeCategory {
