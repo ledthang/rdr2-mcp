@@ -1080,11 +1080,13 @@ static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, n
     snprintf(out, capacity, "null");
     if (!g_nearby_enabled || !fn_worldGetAllPeds || !nearby::valid(origin)) return;
     const auto now = GetTickCount64();
-    if (player != g_nearby_last_player || ped != g_nearby_last_ped ||
-        !g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
-        g_nearby_last_ms = now;
+    if (player != g_nearby_last_player || ped != g_nearby_last_ped) {
+        g_nearby_sample = {};
         g_nearby_last_ped = ped;
         g_nearby_last_player = player;
+    }
+    if (!g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
+        g_nearby_last_ms = now;
         g_nearby_sample = nearby::scan(origin, ped, now, fn_worldGetAllPeds, InspectNearbyAnimal,
             [player] { return AllowStorySample(static_cast<UINT64>(player)); }, GetTickCount64);
     }
@@ -1113,7 +1115,7 @@ static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, n
 
 static void ResetNearbyAnimals() {
     g_nearby_sample = {};
-    g_nearby_last_ms = 0;
+    // Keep the last scan timestamp across a mode transition so reentry cannot bypass the throttle.
     g_nearby_last_ped = 0;
     g_nearby_last_player = -1;
 }
