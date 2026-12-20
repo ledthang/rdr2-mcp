@@ -1104,7 +1104,23 @@ static void TickTelemetryOnce() {
 
             // Active weapon
             uint32_t cur_weapon_hash = 0;
-            call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0);
+            const bool weapon_observed =
+                call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
+            char degradation_json[32] = "null";
+            if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
+                // Read the object from the same attachment point as the observed weapon.
+                const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
+                if (object > 0 && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)object) == 1) {
+                    fn_nativeInit(0x0D78E1097F89E637ULL); // GET_WEAPON_DEGRADATION
+                    fn_nativePush64((UINT64)object);
+                    const UINT64* raw = fn_nativeCall();
+                    if (raw) {
+                        const float value = unpack_float(raw[0]);
+                        if (value >= 0.0f && value <= 1.0f)
+                            snprintf(degradation_json, sizeof(degradation_json), "%.4f", (double)value);
+                    }
+                }
+            }
             const char* cur_wep_name = LookupWeaponName(cur_weapon_hash);
             char cur_wep_buf[64];
             if (cur_wep_name) {
@@ -1118,13 +1134,24 @@ static void TickTelemetryOnce() {
             int wpos = snprintf(weapons_json, sizeof(weapons_json), "[");
             size_t wep_count = sizeof(WEAPONS_TABLE) / sizeof(WEAPONS_TABLE[0]);
             int first_w = 1;
-            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 128; ++i) {
+            unsigned ammo_type_reads = 0;
+            for (size_t i = 0; i < wep_count && wpos < (int)sizeof(weapons_json) - 192; ++i) {
                 int has_w = call_int_4(0x8DECB02F88F428BCULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash, 0, 0);
                 if (has_w) {
                     int ammo = call_int_2(0x015A522136D7F951ULL, (UINT64)playerPed, (UINT64)WEAPONS_TABLE[i].hash);
+                    char pool_json[16] = "null";
+                    if (ammo_type_reads < 8) {
+                        ++ammo_type_reads;
+                        fn_nativeInit(0x7FEAD38B326B9F74ULL); // GET_PED_AMMO_TYPE_FROM_WEAPON
+                        fn_nativePush64((UINT64)playerPed);
+                        fn_nativePush64((UINT64)WEAPONS_TABLE[i].hash);
+                        const UINT64* raw = fn_nativeCall();
+                        if (raw && (uint32_t)raw[0])
+                            snprintf(pool_json, sizeof(pool_json), "\"0x%08X\"", (uint32_t)raw[0]);
+                    }
                     wpos += snprintf(weapons_json + wpos, sizeof(weapons_json) - wpos,
-                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d}",
-                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo);
+                                     "%s{\"name\":\"%s\",\"hash\":\"0x%08X\",\"ammo\":%d,\"ammo_pool_hash\":%s}",
+                                     first_w ? "" : ",", WEAPONS_TABLE[i].name, WEAPONS_TABLE[i].hash, ammo, pool_json);
                     first_w = 0;
                 }
             }
@@ -1191,6 +1218,7 @@ static void TickTelemetryOnce() {
                 "    \"wanted_level\": %d,\n"
                 "    \"active_weapon\": \"%s\",\n"
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
+                "    \"active_weapon_degradation\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
                 "    \"arrows\": %s,\n"
@@ -1229,7 +1257,7 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash,
+                cur_wep_buf, cur_weapon_hash, degradation_json,
                 inv_id,
                 weapons_json,
                 arrows_json,
