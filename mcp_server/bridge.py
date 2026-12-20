@@ -12,10 +12,10 @@ import time
 import json
 import struct
 import ctypes
-import urllib.request
-import urllib.error
 from typing import Dict, Any, Optional, Tuple
 from pathlib import Path
+
+from telemetry_http import fetch_status
 
 
 DEFAULT_HTTP_PORT = 28999
@@ -197,7 +197,6 @@ class RECT(ctypes.Structure):
 class RDR2Bridge:
     def __init__(self, port: int = DEFAULT_HTTP_PORT):
         self.port = port
-        self.http_url = f"http://127.0.0.1:{self.port}"
         self.last_known_pid = None
         self.last_known_hwnd = None
         self._rva_cache: Dict[Tuple[int, int], Dict[str, int]] = {}
@@ -292,22 +291,9 @@ class RDR2Bridge:
         return data
 
     def check_http_bridge(self) -> Optional[Dict[str, Any]]:
-        """Attempt to query the native ScriptHook HTTP bridge."""
-        try:
-            req = urllib.request.Request(
-                f"{self.http_url}/status",
-                headers={"User-Agent": "RDR2-MCP/1.0"}
-            )
-            with urllib.request.urlopen(req, timeout=0.15) as response:
-                if response.status == 200:
-                    raw = response.read().decode("utf-8")
-                    data = json.loads(raw)
-                    if isinstance(data, dict):
-                        return self._enrich_telemetry(data)
-                    return data
-        except Exception:
-            return None
-        return None
+        """Read an authenticated status snapshot over loopback."""
+        data = fetch_status(self.port)
+        return self._enrich_telemetry(data) if data is not None else None
 
     def _find_bridge_module_base(self, pid: int) -> int:
         """Locate RDR2_MCP_Bridge.asi base address in target process, or fall back to default."""

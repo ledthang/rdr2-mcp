@@ -23,11 +23,10 @@
 * **📿 Live Trinkets & Talismans Tracker (`rdr2_trinkets`):** Tracks all **25 Story Mode Trinkets & Talismans**, active passive bonuses, missing items with sources, and **9 rare Talisman crafting ingredients** (Silver Chain Bracelet, Quartz Chunk, Abalone Shell Fragment, Cobalt Petrified Wood, etc.) currently in Arthur's satchel.
 * **🐴 Horse Tracking (`rdr2_horse_state`):** Monitor your active horse's spawn & mounted status, model hash, distance to Arthur, health/stamina cores & values, and bonding rank.
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
-* **🧭 In-Game GPS Waypoints (`rdr2_set_waypoint`):** Programmatically place an in-game red GPS Multi-Route directly onto the minimap and world map using exact `(x, y)` coordinates or built-in named landmarks (towns, Fences, Trappers, and hunting/treasure locations).
 * **🎮 In-Game Input & Live Screen Capture (`rdr2_send_input`, `rdr2_capture_screen`):** Send Win32 input actions (`whistle`, `calm`, `brush`, `dead_eye`, `map`, `journal`, `satchel`, etc.) and capture live PNG screenshots of the game window for visual analysis.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
-  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin exposing live native telemetry and GPS waypoint routing via both an automatic PE-export direct-memory fast-path (`ReadProcessMemory`/`WriteProcessMemory`) and an embedded local HTTP server (`http://127.0.0.1:28999`).
+  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. The existing local telemetry fallback is tracked separately for removal. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
   2. **Non-Invasive Process Bridge (Fallback):** Automatically falls back to Windows Toolhelp process/window inspection and GDI/Win32 screen capture when the `.asi` bridge is not present.
 
 ---
@@ -76,7 +75,6 @@
 | `rdr2_trinkets` | Retrieves live status of all 25 Trinkets & Talismans (`all`, `owned`, `missing`, `talismans`, `trinkets`), active passive bonuses, and rare Talisman ingredients in Arthur's satchel. |
 | `rdr2_capture_screen` | Captures a live PNG screenshot of the running RDR2 window (saved to `~/.rdr2_mcp/captures` by default). |
 | `rdr2_send_input` | Sends an in-game key action (`whistle`, `calm`, `brush`, `dead_eye`, `map`, `journal`, `satchel`, etc.) via Win32 window messages. |
-| `rdr2_set_waypoint` | Sets an in-game GPS Multi-Route waypoint to custom `(x, y)` coordinates or a named landmark. |
 | `rdr2_encyclopedia` | Queries the offline database for `satchels`, `animals` (legendary), `camp` (upgrades), or `hunting` (weapon tiers). |
 
 ---
@@ -103,7 +101,7 @@ Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my W
 * Windows 10 / 11 (64-bit)
 * Python 3.12 (64-bit; matches the locked Windows dependencies)
 * Red Dead Redemption 2 PC (Story Mode)
-* Optional (for full native telemetry, trackers & GPS waypoints):
+* Optional (for full native telemetry and trackers):
   * [ScriptHookRDR2](http://www.dev-c.com/rdr2/scripthookrdr2/) (`ScriptHookRDR2.dll` + ASI loader such as `dinput8.dll`)
   * Either **CMake + MSVC (Visual Studio Build Tools)** *or* portable **[Zig 0.13+](https://ziglang.org/download/)** (~50 MB, no Visual Studio install required) to compile `RDR2_MCP_Bridge.asi`
 
@@ -114,6 +112,15 @@ git clone https://github.com/wvzuilen/rdr2-mcp.git
 cd rdr2-mcp
 py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt
 ```
+
+### Local telemetry authentication
+
+Set the same `RDR2_BRIDGE_TOKEN` in the game and MCP server process environments.
+Use a fresh random 32-byte secret encoded as 64 lowercase hex characters. Restart the
+launcher, game and MCP client after updating the environment. Avoid putting the token
+in checked-in client configuration or pasting it into chat. Without a valid token the
+native HTTP listener does not start. Keep this endpoint on loopback; do not proxy it to
+a LAN or the internet. This change does not remove the old local telemetry fallback.
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
 `mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves `ScriptHookRDR2.dll` exports dynamically at runtime via `GetProcAddress`.
@@ -134,7 +141,6 @@ cmake --build mod_asi/build --config Release
 Copy the resulting `RDR2_MCP_Bridge.asi` into your Red Dead Redemption 2 root directory alongside `ScriptHookRDR2.dll` and your ASI loader (`dinput8.dll`).
 
 > [!NOTE]
-> `RDR2_MCP_Bridge.asi` exports its shared telemetry/waypoint symbols (`g_json_buf`, `g_pending_wp`, `g_wp_x`, `g_wp_y`, `g_wp_z`) in the PE Export Table, and `mcp_server/bridge.py` resolves their RVAs automatically at runtime. This works across any compiler (MSVC, Zig, MinGW, Clang) with zero manual offset updates.
 
 ### 4. Adding to Antigravity / Claude Desktop / MCP Clients
 
@@ -162,7 +168,6 @@ Add the following to your MCP client configuration (see [client_config/](client_
 
 Once connected while playing RDR2 Story Mode, you can ask your AI co-pilot things like:
 
-* *"Where am I right now, and set a waypoint to the nearest Trapper."*
 * *"Check my Master Hunter challenge progress and guide me to the closest bear spawn."*
 * *"Which Camp Ledger upgrades am I still missing and how much will they cost?"*
 * *"Check my Trinkets & Talismans — do I already have the rare jewelry needed to craft any Talismans at the Fence?"*
@@ -174,7 +179,6 @@ Once connected while playing RDR2 Story Mode, you can ask your AI co-pilot thing
 
 * **`bridge_mode` shows `process_win32` instead of `native_scripthook_memory`:** Make sure `RDR2_MCP_Bridge.asi`, `ScriptHookRDR2.dll`, and your ASI loader (`dinput8.dll`) are in the RDR2 root directory, then restart RDR2.
 * **Updated `RDR2_MCP_Bridge.asi` doesn't show new fields yet:** Windows keeps the old `.asi` loaded in memory until `RDR2.exe` is restarted. Restart RDR2 (and reload your MCP client if new tools were added to `server.py`).
-* **GPS waypoint disappears after Fast Travel or a train ride:** RDR2 automatically clears active GPS routes on fast travel / loading screens — just ask your AI to set the waypoint again once you arrive.
 
 ---
 

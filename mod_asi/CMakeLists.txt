@@ -32,3 +32,10 @@ target_link_libraries(${PROJECT_NAME}
 if(MSVC)
     target_link_options(${PROJECT_NAME} PRIVATE /Brepro)
 endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(bridge_http_test ../tests/test_bridge_http.cpp)
+    target_include_directories(bridge_http_test PRIVATE src)
+    add_test(NAME bridge_http_request_validation COMMAND bridge_http_test)
+endif()
