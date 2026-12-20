@@ -2,7 +2,7 @@
 RDR2 Live Telemetry Bridge
 Connects to a running Red Dead Redemption 2 instance via:
 1. ScriptHook HTTP Telemetry (when RDR2_MCP_Bridge.asi is active on localhost:28999)
-2. Windows Process & Window Manager (Win32 API fallback for live capture, status, and input injection)
+2. Windows process and window metadata (no telemetry fallback in MCP status)
 """
 
 import os
@@ -16,6 +16,7 @@ from typing import Dict, Any, Optional, Tuple
 from pathlib import Path
 
 from telemetry_http import fetch_status
+from telemetry_state import TelemetryReader
 
 
 DEFAULT_HTTP_PORT = 28999
@@ -197,6 +198,7 @@ class RECT(ctypes.Structure):
 class RDR2Bridge:
     def __init__(self, port: int = DEFAULT_HTTP_PORT):
         self.port = port
+        self._telemetry = TelemetryReader(lambda: fetch_status(self.port))
         self.last_known_pid = None
         self.last_known_hwnd = None
         self._rva_cache: Dict[Tuple[int, int], Dict[str, int]] = {}
@@ -289,11 +291,6 @@ class RDR2Bridge:
                     if world["town"]:
                         player["town"] = world["town"]
         return data
-
-    def check_http_bridge(self) -> Optional[Dict[str, Any]]:
-        """Read an authenticated status snapshot over loopback."""
-        data = fetch_status(self.port)
-        return self._enrich_telemetry(data) if data is not None else None
 
     def _find_bridge_module_base(self, pid: int) -> int:
         """Locate RDR2_MCP_Bridge.asi base address in target process, or fall back to default."""
@@ -505,52 +502,34 @@ class RDR2Bridge:
         return None
 
     def get_full_status(self) -> Dict[str, Any]:
-        """Aggregate all available status and telemetry."""
+        """Return process state and fresh, authenticated telemetry only."""
         proc = self.find_game_process()
         if not proc:
+            health, _ = self._telemetry.disconnected()
             return {
                 "running": False,
                 "message": "Red Dead Redemption 2 is not currently running.",
-                "bridge_mode": "offline"
+                "bridge_mode": "offline",
+                "telemetry_health": health,
             }
-
         hwnd = self.find_game_window()
         rect = self.get_window_rect(hwnd) if hwnd else None
-
-        # Check native HTTP bridge, then direct ASI memory bridge
-        native_data = self.check_http_bridge()
-        bridge_mode = "native_scripthook"
-        if not native_data:
-            native_data = self.check_memory_bridge(proc["pid"])
-            if native_data:
-                bridge_mode = "native_scripthook_memory"
-
-        if native_data:
-            return {
-                "running": True,
-                "bridge_mode": bridge_mode,
-                "process": proc,
-                "window": {
-                    "hwnd": hwnd,
-                    "resolution": f"{rect[2]}x{rect[3]}" if rect else "unknown"
-                },
-                "telemetry": native_data
-            }
-
-        # Fallback process bridge
-        return {
+        health, telemetry = self._telemetry.read()
+        result = {
             "running": True,
-            "bridge_mode": "process_win32",
+            "bridge_mode": "native_scripthook" if telemetry is not None else "process_win32",
             "process": proc,
             "window": {
                 "hwnd": hwnd,
-                "title": RDR2_WINDOW_TITLE,
-                "rect": {
-                    "left": rect[0], "top": rect[1], "width": rect[2], "height": rect[3]
-                } if rect else None
+                "resolution": f"{rect[2]}x{rect[3]}" if rect else "unknown",
             },
-            "note": "Native ScriptHook HTTP bridge not detected on port 28999; operating via Win32 process & screen telemetry."
+            "telemetry_health": health,
         }
+        if telemetry is not None:
+            result["telemetry"] = self._enrich_telemetry(telemetry)
+        else:
+            result["note"] = "No fresh, authenticated telemetry. Check the matching ASI build and bridge token."
+        return result
 
     def capture_screenshot(self, output_dir: Optional[str] = None) -> Dict[str, Any]:
         """Capture the running RDR2 game screen to a local PNG file."""
