@@ -1151,11 +1151,14 @@ static void TickTelemetryOnce() {
     } else {
             float px = NAN, py = NAN, pz = NAN;
             call_vec3_3(0xA86D5F069399F44DULL, (UINT64)playerPed, 1, 1, &px, &py, &pz); // GET_ENTITY_COORDS
+            if (!nearby::valid({px, py, pz})) {
+                // Missing or malformed native coordinates are not an observed origin.
+                PublishStorySnapshot("null");
+                InterlockedExchange(&g_inTick, 0);
+                return;
+            }
             char nearby_json[1200];
             NearbyAnimalsJson(nearby_json, sizeof(nearby_json), playerId, playerPed, {px, py, pz});
-            if (!std::isfinite(px)) px = 0.0f;
-            if (!std::isfinite(py)) py = 0.0f;
-            if (!std::isfinite(pz)) pz = 0.0f;
             float heading = call_float_1(0xC230DD956E2F5507ULL, (UINT64)playerPed);      // GET_ENTITY_HEADING
             int health = call_int_1(0x82368787EA73C0F7ULL, (UINT64)playerPed);           // GET_ENTITY_HEALTH
             int max_health = call_int_2(0x15D757606D170C3CULL, (UINT64)playerPed, 0);    // GET_ENTITY_MAX_HEALTH

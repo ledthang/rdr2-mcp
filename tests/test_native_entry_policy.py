@@ -35,3 +35,14 @@ class TestNativeEntryPolicy(unittest.TestCase):
         callback = code.split("static void ScriptMain()", 1)[1].split("static bool ResolveScriptHook()", 1)[0]
         self.assertIn("GET_MODULE_HANDLE_EX_FLAG_PIN", callback)
         self.assertIn("DrainWorkers(worker, waypoint_worker)", callback)
+
+    def test_missing_player_origin_is_not_published_as_zero(self):
+        code = SOURCE.read_text(encoding="utf-8")
+        tick = code.split("static void TickTelemetryOnce()", 1)[1]
+        origin = tick.split("float px = NAN, py = NAN, pz = NAN;", 1)[1].split("NearbyAnimalsJson(", 1)[0]
+        self.assertIn("if (!nearby::valid({px, py, pz}))", origin)
+        self.assertIn('PublishStorySnapshot("null");', origin)
+        self.assertIn("InterlockedExchange(&g_inTick, 0);", origin)
+        self.assertIn("return;", origin)
+        for coordinate in ("px", "py", "pz"):
+            self.assertNotIn(coordinate + " = 0", origin)
