@@ -95,6 +95,7 @@ int main() {
     if (calls || std::strstr(payload, "\"slots\"")) return 1;
     horse_cargo::BuildHorseCargo(payload, sizeof payload, 7, invoke);
     if (calls != 8 ||
+        !std::strstr(payload, "\"coverage\":\"attachments_only\"") ||
         !std::strstr(payload, "\"observed_count\":3,\"capacity\":3,\"at_capacity\":true") ||
         !std::strstr(payload, "\"slot\":5,\"state\":\"unavailable\"") ||
         !std::strstr(payload, "\"slot\":6,\"state\":\"unavailable\"") ||

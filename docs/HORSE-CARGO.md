@@ -16,7 +16,10 @@ from 0 to 3 via one read-only native call. A null return or number outside the
 documented request capacity is unavailable. At 3 the boundary is explicitly
 marked; never interpret a capped observation as the total. Attachment slots
 and pelt observations are separate and must not be summed into an inventory
-total. Entry identity, species and grade remain unavailable.
+total. The existing top-level `coverage: attachments_only` describes the
+slot list and remains unchanged for historical replay and session summaries;
+the separate `pelt_stack` object has its own validity and cap. Entry identity,
+species and grade remain unavailable.
 
 Pinned evidence: [NativeDB API notes](https://github.com/nativewrappers/rdr3-natives/blob/e51f68fa28674baffba9bf2274ea4a37c634af17/PED/GetCarriedPeltSkins.mdx)
 document the count return; the [input layout](https://github.com/nativewrappers/rdr3-natives/blob/e51f68fa28674baffba9bf2274ea4a37c634af17/code/structs/HorsePeltOutStruct.c)

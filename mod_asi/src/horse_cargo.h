@@ -24,7 +24,7 @@ std::optional<std::uint32_t> ObservePeltCount(int horse, Invoke invoke) {
 template<class Invoke>
 void BuildHorseCargo(char* out, std::size_t capacity, int horse, Invoke invoke) {
     if (horse <= 0) {
-        snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_and_bounded_pelt_count\"}");
+        snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_only\"}");
         return;
     }
     struct alignas(8) AttachedInfo {
@@ -38,7 +38,7 @@ void BuildHorseCargo(char* out, std::size_t capacity, int horse, Invoke invoke) 
             "{\"state\":\"observed\",\"observed_count\":%u,\"capacity\":%u,\"at_capacity\":%s}",
             *count, pelt_capacity, *count == pelt_capacity ? "true" : "false");
     const int opened = snprintf(out, capacity,
-        "{\"state\":\"partial\",\"coverage\":\"attachments_and_bounded_pelt_count\","
+        "{\"state\":\"partial\",\"coverage\":\"attachments_only\","
         "\"pelt_stack\":%s,\"slots\":[", pile);
     if (opened < 0 || static_cast<std::size_t>(opened) >= capacity) return;
     std::size_t used = static_cast<std::size_t>(opened);
@@ -77,13 +77,13 @@ void BuildHorseCargo(char* out, std::size_t capacity, int horse, Invoke invoke) 
             : snprintf(out + used, capacity - used,
                 "%s{\"slot\":%d,\"state\":\"unavailable\"}", slot == 5 ? "" : ",", slot);
         if (n < 0 || static_cast<std::size_t>(n) >= capacity - used) {
-            snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_and_bounded_pelt_count\"}");
+            snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_only\"}");
             return;
         }
         used += static_cast<std::size_t>(n);
     }
     if (capacity - used < sizeof("]}"))
-        snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_and_bounded_pelt_count\"}");
+        snprintf(out, capacity, "{\"state\":\"unavailable\",\"coverage\":\"attachments_only\"}");
     else
         snprintf(out + used, capacity - used, "]}");
 }
