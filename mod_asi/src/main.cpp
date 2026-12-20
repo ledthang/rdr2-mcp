@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <cmath>
 #include "bridge_http.h"
 #include "diagnostics.h"
 #include "snapshot_store.h"
@@ -191,7 +192,7 @@ static float call_float_3f(UINT64 hash, float f0, float f1, float f2) {
 static uint32_t call_zone_at_coords(float x, float y, float z, int zoneType,
                                     bool* read = nullptr) {
     if (read) *read = false;
-    if (!isfinite(x) || !isfinite(y) || !isfinite(z)) return 0;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
     fn_nativeInit(0x43AD8FC02B429D33ULL); // ZONE::_GET_MAP_ZONE_AT_COORDS
     fn_nativePush64(pack_float(x));
     fn_nativePush64(pack_float(y));
