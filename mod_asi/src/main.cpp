@@ -23,6 +23,9 @@
 #include "snapshot_store.h"
 #include "nearby_animals.h"
 #include "story_mode.h"
+#include "story_cache.h"
+#include "horse_cargo.h"
+#include "satchel_count.h"
 #include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -85,7 +88,7 @@ static bool g_game_file_version_known = false;
 static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
-static int g_chal_refresh_ticks = 0;
+static story_cache::Refresh g_story_sections;
 
 static const int SERVER_PORT = 28999;
 
@@ -305,7 +308,15 @@ static const InventoryQuery INVENTORY_TABLE[] = {
     {"horse_reviver", "CONSUMABLE_HORSE_REVIVER"},
     {"oregano", "CONSUMABLE_HERB_OREGANO"},
     {"creeping_thyme", "CONSUMABLE_HERB_CREEPING_THYME"},
-    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"}
+    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"},
+    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"},
+    {"raw_big_game_meat", "PROVISION_BIG_GAME_MEAT"},
+    {"raw_gristly_mutton", "PROVISION_GRISTLY_MUTTON"},
+    {"raw_mature_venison", "PROVISION_MATURE_VENISON"},
+    {"raw_prime_beef", "PROVISION_PRIME_BEEF"},
+    {"rabbit_pelt_standard", "PROVISION_RABBIT_PELT"},
+    {"rabbit_pelt_poor", "PROVISION_RABBIT_PELT_POOR"},
+    {"rabbit_pelt_perfect", "PROVISION_RABBIT_PELT_PRISTINE"}
 };
 
 struct ChallengeCategory {
@@ -1030,12 +1041,16 @@ static void SampleDiagnostics(UINT64 player, uint32_t ped) {
     PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
 }
 
+static void ResetNearbyAnimals();
+
 static void PublishStorySnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     if (!g_story_generation) g_story_generation = stamp;
     g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
-    if (g_diagnostics_enabled && !strcmp(payload, "null")) {
-        PublishDiagnosticSnapshot("null");
+    if (!strcmp(payload, "null")) {
+        g_story_sections.invalidate();
+        ResetNearbyAnimals();
+        if (g_diagnostics_enabled) PublishDiagnosticSnapshot("null");
     }
 }
 
@@ -1103,23 +1118,31 @@ static void ResetNearbyAnimals() {
     g_nearby_last_player = -1;
 }
 
+static story_cache::Identity ReadStoryIdentity() {
+    fn_nativeInit(0x217E9DC48139933DULL); // PLAYER::PLAYER_ID
+    const auto* raw_player = fn_nativeCall();
+    if (!raw_player) return {};
+    const int player = static_cast<int>(raw_player[0]);
+    if (player < 0) return {};
+    fn_nativeInit(0x096275889B8E0EE0ULL); // PLAYER::PLAYER_PED_ID
+    const auto* raw_ped = fn_nativeCall();
+    return {player, raw_ped ? static_cast<int>(raw_ped[0]) : 0};
+}
+
 static void TickTelemetryOnce() {
     if (InterlockedCompareExchange(&g_inTick, 1, 0) != 0) return;
 
-    int playerId = call_int_0(0x217E9DC48139933DULL);      // PLAYER::PLAYER_ID
-    if (playerId < 0 || !AllowStorySample(static_cast<UINT64>(playerId))) {
-        g_chal_refresh_ticks = 0;
-        ResetNearbyAnimals();
+    const auto identity = ReadStoryIdentity();
+    const int playerId = identity.player;
+    const int playerPed = identity.ped;
+    if (!identity.valid() || !AllowStorySample(static_cast<UINT64>(playerId))) {
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
     }
-    int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
-
     static char local_buf[SNAPSHOT_CAPACITY];
+    int payload_written = 0;
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
-        g_chal_refresh_ticks = 0;
-        ResetNearbyAnimals();
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
@@ -1188,6 +1211,21 @@ static void TickTelemetryOnce() {
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
             }
 
+            // Do not attribute last-mounted fallback cargo to the active horse.
+            char horse_cargo_json[768];
+            const bool current_or_owned = has_horse &&
+                ((on_mount && call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed) == mount) ||
+                 call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId) == mount);
+            horse_cargo::BuildHorseCargo(horse_cargo_json, sizeof(horse_cargo_json),
+                current_or_owned ? mount : 0,
+                [](UINT64 hash, auto... args) -> std::optional<uint32_t> {
+                    fn_nativeInit(hash);
+                    (fn_nativePush64(static_cast<UINT64>(args)), ...);
+                    const auto* value = fn_nativeCall();
+                    if (!value) return std::nullopt;
+                    return static_cast<uint32_t>(value[0]);
+                });
+
             // Active weapon
             uint32_t cur_weapon_hash = 0;
             call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0);
@@ -1228,16 +1266,26 @@ static void TickTelemetryOnce() {
             snprintf(arrows_json + apos, sizeof(arrows_json) - apos, "}");
 
             // Inventory / Satchel items & Trinkets
-            int inv_id = call_int_1(0x13D234A2A3F66E63ULL, (UINT64)playerPed);
-            // No guessed player inventory ID: unavailable instead of a false zero count.
-
+            fn_nativeInit(0x13D234A2A3F66E63ULL);
+            fn_nativePush64(static_cast<UINT64>(playerPed));
+            const auto* inventory_result = fn_nativeCall();
+            const int inv_id = satchel_count::story_inventory_id(inventory_result);
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
+            bool first_item = true;
             size_t inv_count = sizeof(INVENTORY_TABLE) / sizeof(INVENTORY_TABLE[0]);
             for (size_t i = 0; inv_id > 0 && i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
-                int qty = call_int_3(0xE787F05DFC977BDEULL, (UINT64)inv_id, (UINT64)joaat(INVENTORY_TABLE[i].item_id), 0);
-                ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
-                                 "%s\"%s\":%d", i == 0 ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                fn_nativeInit(0xE787F05DFC977BDEULL);
+                fn_nativePush64(static_cast<UINT64>(inv_id));
+                fn_nativePush64(joaat(INVENTORY_TABLE[i].item_id));
+                fn_nativePush64(0);
+                const auto* count_result = fn_nativeCall();
+                const int n = satchel_count::append(inv_json + ipos, sizeof(inv_json) - ipos,
+                                                    count_result, INVENTORY_TABLE[i].key, first_item);
+                if (n < 0) break;
+                if (!n) continue;
+                ipos += n;
+                first_item = false;
             }
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
@@ -1245,18 +1293,15 @@ static void TickTelemetryOnce() {
             static char challenges_json[8192] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
-            static int cached_inv_id = -1;
-            if (g_chal_refresh_ticks == 0 || cached_inv_id != inv_id || ++g_chal_refresh_ticks >= 5) {
-                cached_inv_id = inv_id;
+            if (g_story_sections.needs_refresh(identity, inv_id)) {
                 BuildChallengesJson(challenges_json, sizeof(challenges_json));
                 BuildCampUpgradesJson(camp_upgrades_json, sizeof(camp_upgrades_json));
                 if (inv_id > 0) BuildTrinketsJson(inv_id, trinkets_json, sizeof(trinkets_json));
                 else snprintf(trinkets_json, sizeof(trinkets_json), "null");
-                g_chal_refresh_ticks = 1;
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
-            const int written = snprintf(local_buf, sizeof(local_buf),
+            payload_written = snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
                 "  \"in_game\": true,\n"
@@ -1292,7 +1337,8 @@ static void TickTelemetryOnce() {
                 "    \"max_health\": %d,\n"
                 "    \"health_core\": %d,\n"
                 "    \"stamina_core\": %d,\n"
-                "    \"bonding_rank\": %d\n"
+                "    \"bonding_rank\": %d,\n"
+                "    \"cargo\": %s\n"
                 "  },\n"
                 "  \"world\": {\n"
                 "    \"mission_flag\": %s,\n"
@@ -1328,7 +1374,7 @@ static void TickTelemetryOnce() {
                 h_dist,
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
-                h_bonding,
+                h_bonding, horse_cargo_json,
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
@@ -1339,16 +1385,16 @@ static void TickTelemetryOnce() {
                 camp_upgrades_json,
                 trinkets_json
             );
-            if (written <= 0 || static_cast<size_t>(written) >= sizeof(local_buf)) {
-                snprintf(local_buf, sizeof(local_buf), "null");
-            } else {
-                nearby::append_sample(local_buf, sizeof(local_buf), static_cast<size_t>(written), nearby_json);
+            if (payload_written > 0 && static_cast<size_t>(payload_written) < sizeof(local_buf)) {
+                nearby::append_sample(local_buf, sizeof(local_buf), static_cast<size_t>(payload_written), nearby_json);
             }
     }
 
-    const bool story = AllowStorySample(static_cast<UINT64>(playerId));
-    const bool accepted = story && strcmp(local_buf, "null") != 0;
-    if (!accepted) ResetNearbyAnimals();
+    const bool story = identity.matches(ReadStoryIdentity()) &&
+        AllowStorySample(static_cast<UINT64>(playerId));
+    const bool payload_complete = payload_written > 0 &&
+        static_cast<size_t>(payload_written) < sizeof(local_buf);
+    const bool accepted = story && payload_complete;
     PublishStorySnapshot(accepted ? local_buf : "null");
     if (accepted) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
@@ -1432,6 +1478,7 @@ static void ScriptMain() {
     // The supported callback is invoked outside DLL attach. The plugin is
     // process-lifetime once activated; ScriptHook has no pre-unload drain hook.
     if (!g_running || g_server_started.exchange(true)) return;
+    g_story_sections.invalidate();
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                             GET_MODULE_HANDLE_EX_FLAG_PIN,

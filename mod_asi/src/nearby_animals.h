@@ -37,7 +37,7 @@ struct Sample {
 inline bool append_sample(char* core, std::size_t capacity, std::size_t size,
                           std::string_view sample) {
     constexpr std::string_view prefix = ",\"nearby_animals\":";
-    if (size < 2 || size >= capacity || core[0] != '{' ||
+    if (size <= 2 || size >= capacity || core[0] != '{' ||
         core[size - 1] != '}' || core[size] != '\0' ||
         sample.size() < 2 || sample.front() != '{' || sample.back() != '}' ||
         capacity - size <= prefix.size() || capacity - size - prefix.size() <= sample.size())

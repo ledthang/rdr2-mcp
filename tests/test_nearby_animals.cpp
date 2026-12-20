@@ -5,6 +5,8 @@
 void expect(bool value) { if (!value) std::abort(); }
 
 int main() {
+    char empty[40] = "{}";
+    expect(!nearby::append_sample(empty, sizeof(empty), 2, "{}"));
     char combined[60] = "{\"horse_cargo\":null}";
     const auto length = std::strlen(combined);
     expect(!nearby::append_sample(combined, length + 2, length, "{}"));
