@@ -58,3 +58,9 @@ class TestNativeEntryPolicy(unittest.TestCase):
         native = code.split("static void SampleDiagnostics(", 1)[1].split("static void ResetNearbyAnimals", 1)[0]
         self.assertIn("g_diagnostic_cache.accepts(ReadStoryIdentity())", native)
         self.assertIn('PublishDiagnosticSnapshot(accepted ? payload : "null");', native)
+
+    def test_ledger_identifies_host_executable_before_reading_version(self):
+        code = SOURCE.read_text(encoding="utf-8")
+        resolver = code.split("static void ResolveGameFileVersion()", 1)[1].split("static void PublishDiagnosticSnapshot", 1)[0]
+        self.assertLess(resolver.index('L"RDR2.exe"'), resolver.index("GetFileVersionInfoSizeW"))
+        self.assertIn("version->dwSignature", resolver)
