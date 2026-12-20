@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from unittest.mock import Mock, patch
 
 from mcp_server.snapshot_cli import main
@@ -19,7 +19,7 @@ class SnapshotStoreTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.path = Path(self.tmp.name) / "history ? #.sqlite3"
+        self.path = Path(self.tmp.name) / "history % #.sqlite3"
         self.now = 100_000
         self.store = SnapshotStore(self.path, max_rows=3, max_age_ms=1000,
                                    clock_ms=lambda: self.now)
@@ -74,7 +74,7 @@ class SnapshotStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.replay(4)
         self.store.prune()
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             self.assertEqual(conn.execute("SELECT count(*) FROM snapshots").fetchone()[0], 0)
 
     def test_redaction_on_disk_and_fixture_dedupe(self):
@@ -116,11 +116,11 @@ class SnapshotStoreTests(unittest.TestCase):
                          {"/x~1y~0": "replace", "/a": "replace", "/del": "remove", "/add": "add"})
 
     def test_refuses_unrelated_or_future_database(self):
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("CREATE TABLE other (v TEXT)")
         with self.assertRaises(ValueError):
             self.store.record_fixture({"x": 1})
-        with sqlite3.connect(self.path) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 0)
             conn.execute("PRAGMA user_version=999")
         with self.assertRaises(ValueError):
