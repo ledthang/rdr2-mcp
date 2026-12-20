@@ -1,377 +1,132 @@
 #!/usr/bin/env python3
-"""
-RDR2 Model Context Protocol (MCP) Server
-Standard JSON-RPC 2.0 stdio server providing live bridge tools for Red Dead Redemption 2.
-"""
+"""FastMCP entry point for local RDR2 tools and isolated offline HTTP tools."""
 
-import sys
+import argparse
+import hmac
 import json
-import logging
-from typing import Dict, Any, List
+import os
+import re
+from typing import Literal
 
-from bridge import RDR2Bridge
-from camp_upgrades import format_camp_upgrades, CAMP_UPGRADE_CATALOG
-from challenges import format_challenges, CHALLENGE_CATALOG
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import JSONResponse
+
 from encyclopedia import query_encyclopedia
-from trinkets import format_trinkets, TRINKETS_CATALOG
+
+Category = Literal["satchels", "animals", "camp", "hunting"]
+Challenge = Literal["all", "bandit", "explorer", "gambler", "herbalist", "horseman",
+                    "master_hunter", "sharpshooter", "survivalist", "weapons_expert"]
+Trinket = Literal["all", "owned", "missing", "talismans", "trinkets"]
 
 
-# Set up logging to stderr (stdout is reserved for JSON-RPC messages)
-logging.basicConfig(
-    stream=sys.stderr,
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] [rdr2-mcp] %(message)s"
-)
-logger = logging.getLogger("rdr2-mcp")
-
-bridge = RDR2Bridge()
-
-# Tools definitions
-TOOLS = [
-    {
-        "name": "rdr2_status",
-        "description": "Checks the connection to Red Dead Redemption 2, active process info, and bridge mode.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_player_state",
-        "description": "Retrieves Arthur Morgan's current live state: coordinates, region, nearest landmark, health/stamina/dead eye cores & ranks, cash balance, bounty, wanted level, weapons, ammo, and inventory.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_horse_state",
-        "description": "Retrieves the active horse's telemetry (health, stamina, distance to Arthur, breed, bonding).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_world_info",
-        "description": "Retrieves in-game environmental data (clock time, weather, active region/territory).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_challenges",
-        "description": "Retrieves live Single-Player Challenge progress across all 9 categories (Bandit, Explorer, Gambler, Herbalist, Horseman, Master Hunter, Sharpshooter, Survivalist, Weapons Expert): completed ranks (0-10), active rank objective, live progress counter, and per-subgoal completion.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "category": {
-                    "type": "string",
-                    "description": "Optional challenge category filter (default: 'all').",
-                    "enum": [
-                        "all", "bandit", "explorer", "gambler", "herbalist",
-                        "horseman", "master_hunter", "sharpshooter", "survivalist", "weapons_expert"
-                    ]
-                }
-            },
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_camp_upgrades",
-        "description": "Retrieves live Story Mode Camp Ledger upgrade status (Lodging / Fast Travel Map, Provisions, Medicine, Munitions, Leather Working Tools, Horse Station, Chicken Coop, Boat), including purchased tiers, next tier prices, and remaining total cost.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_trinkets",
-        "description": "Retrieves live ownership status of all 25 Story Mode Trinkets & Talismans, active passive bonuses, missing items with sources, and rare talisman crafting ingredients currently in Arthur's satchel.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "filter": {
-                    "type": "string",
-                    "description": "Optional filter: 'all' (default), 'owned', 'missing', 'talismans', or 'trinkets'.",
-                    "enum": ["all", "owned", "missing", "talismans", "trinkets"]
-                }
-            },
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_capture_screen",
-        "description": "Takes a live high-resolution screenshot directly from the running RDR2 game window.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "output_dir": {
-                    "type": "string",
-                    "description": "Optional custom directory path to save the PNG screenshot."
-                }
-            },
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_send_input",
-        "description": "Injects a direct game action into RDR2 (e.g., whistle for horse, dead eye, open map, reload, etc.).",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "description": "Action to trigger: 'whistle', 'calm', 'brush', 'dead_eye', 'map', 'journal', 'satchel', 'reload', 'melee', 'cover', 'mount', 'hitch', 'cinematic', 'rampage', 'pause'.",
-                    "enum": [
-                        "whistle", "calm", "brush", "dead_eye", "map",
-                        "journal", "satchel", "reload", "melee", "cover",
-                        "mount", "hitch", "cinematic", "rampage", "pause"
-                    ]
-                }
-            },
-            "required": ["action"],
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_encyclopedia",
-        "description": "Queries the offline RDR2 database for hunting requirements (weapon tiers), Pearson satchel recipes, camp upgrades, or legendary animal trinkets.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "category": {
-                    "type": "string",
-                    "description": "Category to search: 'satchels', 'animals' (legendary), 'camp' (upgrades), or 'hunting' (weapon tiers).",
-                    "enum": ["satchels", "animals", "camp", "hunting"]
-                },
-                "query": {
-                    "type": "string",
-                    "description": "Optional specific item or animal name to filter by (e.g. 'legend_of_the_east', 'buck', 'bear', 'fast travel', 'squirrel')."
-                }
-            },
-            "required": ["category"],
-            "additionalProperties": False
-        }
-    }
-]
+def _text(result: dict) -> str:
+    return json.dumps(result, indent=2)
 
 
-def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
-    """Execute tool and return structured content."""
-    logger.info(f"Tool call: {name} with args: {arguments}")
+def build_server(*, local: bool, port: int) -> FastMCP:
+    server = FastMCP(
+        "rdr2-mcp", host="127.0.0.1", port=port, streamable_http_path="/mcp",
+        stateless_http=True, json_response=True, max_request_body_size=16384,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True, allowed_hosts=[f"127.0.0.1:{port}"],
+            allowed_origins=[],
+        ),
+    )
 
-    if name == "rdr2_status":
-        return bridge.get_full_status()
+    @server.tool(structured_output=False)
+    def rdr2_encyclopedia(category: Category, query: str = "") -> str:
+        """Search the offline satchels, animals, camp or hunting reference."""
+        return _text(query_encyclopedia(category, query))
 
-    elif name in ("rdr2_player_state", "rdr2_horse_state", "rdr2_world_info"):
-        status = bridge.get_full_status()
-        if not status.get("running"):
-            return status
+    if not local:
+        return server
 
-        telemetry = status.get("telemetry")
-        section_map = {
-            "rdr2_player_state": "player",
-            "rdr2_horse_state": "horse",
-            "rdr2_world_info": "world",
-        }
-        section = section_map[name]
-        if telemetry and section in telemetry:
-            data = telemetry[section]
-            if name == "rdr2_player_state" and isinstance(data, dict):
-                nearest = telemetry.get("world", {}).get("nearest_landmark")
-                if nearest:
-                    return {**data, "nearest_landmark": nearest}
-            return data
-        if telemetry:
-            return telemetry
+    def call(name: str, **arguments) -> str:
+        # Defer importing Win32 handlers until a local client needs them.
+        from local_tools import handle_tool_call
+        return _text(handle_tool_call(name, arguments))
 
-        return {
-            "status": "Game is running",
-            "mode": status["bridge_mode"],
-            "process_id": status["process"]["pid"],
-            "window": status.get("window", {}),
-            "note": "Native telemetry bridge not active. For full live stats, ensure RDR2_MCP_Bridge.asi is in your game root."
-        }
+    @server.tool(structured_output=False)
+    def rdr2_status() -> str:
+        """Get the game and local bridge connection status."""
+        return call("rdr2_status")
 
-    elif name == "rdr2_challenges":
-        category = arguments.get("category", "all")
-        status = bridge.get_full_status()
-        if not status.get("running"):
-            return status
+    @server.tool(structured_output=False)
+    def rdr2_player_state() -> str:
+        """Get the current player state."""
+        return call("rdr2_player_state")
 
-        telemetry = status.get("telemetry")
-        if isinstance(telemetry, dict) and isinstance(telemetry.get("challenges"), dict):
-            return format_challenges(telemetry["challenges"], category)
+    @server.tool(structured_output=False)
+    def rdr2_horse_state() -> str:
+        """Get active horse telemetry."""
+        return call("rdr2_horse_state")
 
-        return {
-            "status": "Game is running",
-            "mode": status.get("bridge_mode"),
-            "challenges_available": False,
-            "note": (
-                "Live challenge telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
-                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
-            ),
-            "known_categories": list(CHALLENGE_CATALOG.keys()),
-        }
+    @server.tool(structured_output=False)
+    def rdr2_world_info() -> str:
+        """Get world, clock and environment telemetry."""
+        return call("rdr2_world_info")
 
-    elif name == "rdr2_camp_upgrades":
-        status = bridge.get_full_status()
-        if not status.get("running"):
-            return status
+    @server.tool(structured_output=False)
+    def rdr2_challenges(category: Challenge = "all") -> str:
+        """Get Story Mode challenge progress."""
+        return call("rdr2_challenges", category=category)
 
-        telemetry = status.get("telemetry")
-        if isinstance(telemetry, dict) and isinstance(telemetry.get("camp_upgrades"), dict):
-            return format_camp_upgrades(telemetry["camp_upgrades"])
+    @server.tool(structured_output=False)
+    def rdr2_camp_upgrades() -> str:
+        """Get the current Story Mode camp ledger upgrades."""
+        return call("rdr2_camp_upgrades")
 
-        return {
-            "status": "Game is running",
-            "mode": status.get("bridge_mode"),
-            "camp_upgrades_available": False,
-            "note": (
-                "Live camp upgrade telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
-                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
-            ),
-            "known_upgrades": list(CAMP_UPGRADE_CATALOG.keys()),
-        }
+    @server.tool(structured_output=False)
+    def rdr2_trinkets(filter: Trinket = "all") -> str:
+        """Get trinket and talisman ownership and ingredients."""
+        return call("rdr2_trinkets", filter=filter)
 
-    elif name == "rdr2_trinkets":
-        filter_mode = arguments.get("filter", "all")
-        status = bridge.get_full_status()
-        if not status.get("running"):
-            return status
+    # Capture is deliberately not registered until #9 can guarantee game-window-only output.
+    return server
 
-        telemetry = status.get("telemetry")
-        if isinstance(telemetry, dict) and isinstance(telemetry.get("trinkets"), dict):
-            return format_trinkets(telemetry["trinkets"], filter_mode)
 
-        return {
-            "status": "Game is running",
-            "mode": status.get("bridge_mode"),
-            "trinkets_available": False,
-            "note": (
-                "Live trinkets & talismans telemetry is not present in the currently loaded RDR2_MCP_Bridge.asi. "
-                "Restart Red Dead Redemption 2 so the updated RDR2_MCP_Bridge.asi is loaded."
-            ),
-            "total_catalog_items": len(TRINKETS_CATALOG),
-        }
+class RequireLocalBearer:
+    def __init__(self, app, token: str):
+        self.app = app
+        self.expected = b"Bearer " + token.encode("ascii")
 
-    elif name == "rdr2_capture_screen":
-        out_dir = arguments.get("output_dir")
-        return bridge.capture_screenshot(out_dir)
-
-    elif name == "rdr2_send_input":
-        action = arguments.get("action", "")
-        return bridge.send_game_action(action)
-
-    elif name == "rdr2_encyclopedia":
-        category = arguments.get("category", "")
-        query = arguments.get("query", "")
-        return query_encyclopedia(category, query)
-
-    raise ValueError(f"Unknown tool: {name}")
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            auth = [v for k, v in scope.get("headers", []) if k == b"authorization"]
+            if (len(auth) != 1 or len(auth[0]) != len(self.expected)
+                    or not hmac.compare_digest(auth[0], self.expected)):
+                response = JSONResponse(
+                    {"error": "Authentication required"}, status_code=401,
+                    headers={"WWW-Authenticate": "Bearer", "Cache-Control": "no-store"},
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 def main():
-    logger.info("RDR2 MCP Server starting (stdio JSON-RPC)...")
-
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError as e:
-            logger.error(f"Failed to decode JSON: {e}")
-            continue
-
-        msg_id = msg.get("id")
-        method = msg.get("method")
-        params = msg.get("params", {})
-
-        # Handle MCP Handshake
-        if method == "initialize":
-            resp = {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {
-                        "tools": {}
-                    },
-                    "serverInfo": {
-                        "name": "rdr2-mcp",
-                        "version": "1.0.0"
-                    }
-                }
-            }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-
-        elif method == "notifications/initialized":
-            logger.info("Client handshake completed.")
-
-        elif method == "tools/list":
-            resp = {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "result": {
-                    "tools": TOOLS
-                }
-            }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-
-        elif method == "tools/call":
-            tool_name = params.get("name")
-            tool_args = params.get("arguments", {})
-            try:
-                tool_result = handle_tool_call(tool_name, tool_args)
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "result": {
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": json.dumps(tool_result, indent=2)
-                            }
-                        ]
-                    }
-                }
-            except Exception as e:
-                logger.error(f"Error in tool '{tool_name}': {e}", exc_info=True)
-                resp = {
-                    "jsonrpc": "2.0",
-                    "id": msg_id,
-                    "error": {
-                        "code": -32000,
-                        "message": str(e)
-                    }
-                }
-
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
-
-        elif msg_id is not None:
-            # Method not found
-            resp = {
-                "jsonrpc": "2.0",
-                "id": msg_id,
-                "error": {
-                    "code": -32601,
-                    "message": f"Method not found: {method}"
-                }
-            }
-            sys.stdout.write(json.dumps(resp) + "\n")
-            sys.stdout.flush()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("--port must be between 1024 and 65535")
+    local = args.transport == "stdio"
+    if local:
+        build_server(local=True, port=args.port).run(transport="stdio")
+    else:
+        token = os.environ.get("RDR2_MCP_HTTP_TOKEN", "")
+        if re.fullmatch(r"[0-9a-f]{64}", token) is None:
+            parser.error("HTTP requires RDR2_MCP_HTTP_TOKEN (64 lowercase hex characters)")
+        if token == os.environ.get("RDR2_BRIDGE_TOKEN"):
+            parser.error("Use different bearer tokens for the MCP server and native bridge")
+        server = build_server(local=False, port=args.port)
+        uvicorn.run(
+            RequireLocalBearer(server.streamable_http_app(), token),
+            host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False,
+        )
 
 
 if __name__ == "__main__":
