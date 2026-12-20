@@ -50,6 +50,16 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertNotIn("state", encyclopedia_lookup(alias, "", chapter=2))
                     self.assertNotIn("state", encyclopedia_lookup(alias, "", allow_spoilers=True))
 
+    def test_private_http_hosts(self):
+        self.assertEqual(server.private_http_hosts("127.0.0.1", [], 8765), ())
+        self.assertEqual(server.private_http_hosts("0.0.0.0", ["10.6.10.106"], 8765),
+                         ("10.6.10.106:8765",))
+        for host, allowed in (("0.0.0.0", []), ("8.8.8.8", ["10.0.0.1"]),
+                              ("0.0.0.0", ["*"]), ("0.0.0.0", ["8.8.8.8"]),
+                              ("127.0.0.1", ["10.0.0.1"])):
+            with self.assertRaises(ValueError):
+                server.private_http_hosts(host, allowed, 8765)
+
     async def test_live_http_registry(self):
         with patch.object(server.sys, "platform", "win32"), patch.dict(os.environ, {
             "RDR2_ENABLE_SCREENSHOTS": "1", "RDR2_ENABLE_WAYPOINTS": "1", "RDR2_WAYPOINT_TOKEN": "a" * 64,
