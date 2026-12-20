@@ -39,6 +39,17 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(format_camp_upgrades({"available": True})["available"])
         self.assertFalse(format_trinkets({"owned": {}, "ingredients": {}})["trinkets_available"])
 
+    def test_spoiler_aliases_fail_closed(self):
+        for category in ("legendary", "animal", "animals", "trinket", "talisman",
+                         "camp", "ledger", "upgrade", "upgrades"):
+            for alias in (category, category.upper(), " " + category + " "):
+                with self.subTest(alias=alias):
+                    for chapter in (None, 1):
+                        self.assertEqual(encyclopedia_lookup(alias, "", chapter=chapter)["state"],
+                                         "chapter_required")
+                    self.assertNotIn("state", encyclopedia_lookup(alias, "", chapter=2))
+                    self.assertNotIn("state", encyclopedia_lookup(alias, "", allow_spoilers=True))
+
     async def test_live_http_registry(self):
         with patch.object(server.sys, "platform", "win32"), patch.dict(os.environ, {
             "RDR2_ENABLE_SCREENSHOTS": "1", "RDR2_ENABLE_WAYPOINTS": "1", "RDR2_WAYPOINT_TOKEN": "a" * 64,
