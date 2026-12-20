@@ -24,6 +24,16 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
         from context_snapshot import build_context
         return build_context(bridge.get_full_status())
 
+    elif name == "rdr2_get_current_location":
+        from locations import current_location
+        return current_location(bridge.get_full_status(), **arguments)
+
+    elif name == "rdr2_capture_location_anchor":
+        from locations import capture_anchor
+        if arguments.get("confirm") is not True:
+            return {"state": "confirmation_required"}
+        return capture_anchor(bridge.get_full_status(), **arguments)
+
     elif name == "rdr2_inventory_changes":
         status = bridge.get_full_status()
         return status.get("inventory_changes", {"state": "unavailable", "changes": [], "coverage": "catalog_only"})

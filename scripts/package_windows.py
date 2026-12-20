@@ -15,7 +15,7 @@ def package(root: Path, asi: Path, out: Path) -> Path:
     files = {asi.name: asi, **{name: root / name for name in ("README.md", "LICENSE", "docs/RUNBOOK.md")}}
     server = root / "mcp_server"
     for path in server.iterdir():
-        if path.is_file() and (path.suffix == ".py" or path.name == "requirements.txt"):
+        if path.is_file() and (path.suffix == ".py" or path.name in ("requirements.txt", "locations.json")):
             files[f"mcp_server/{path.name}"] = path
     for required in ("mcp_server/server.py", "mcp_server/requirements.txt"):
         if required not in files:

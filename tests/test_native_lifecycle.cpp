@@ -52,7 +52,8 @@ int wmain(int argc, wchar_t** argv) {
     const std::string telemetry_token(64, 'a'), waypoint_token(64, 'b');
     CHECK(SetEnvironmentVariableA("RDR2_BRIDGE_TOKEN",
         variant == L"invalid-token" ? "invalid" : telemetry_token.c_str()));
-    CHECK(SetEnvironmentVariableA("RDR2_WAYPOINT_TOKEN", waypoint_token.c_str()));
+    CHECK(SetEnvironmentVariableA("RDR2_WAYPOINT_TOKEN",
+        variant == L"invalid-waypoint-token" ? "invalid" : waypoint_token.c_str()));
     const std::string http_token(64, 'c');
     CHECK(SetEnvironmentVariableA("RDR2_MCP_HTTP_TOKEN", http_token.c_str()));
     CHECK(SetEnvironmentVariableA("RDR2_ENABLE_WAYPOINTS", "1"));
@@ -89,21 +90,44 @@ int wmain(int argc, wchar_t** argv) {
     }
     const auto stop = reinterpret_cast<void (*)()>(GetProcAddress(asi, "Rdr2McpRequestStop"));
     CHECK(stop);
+    if (variant == L"stop-before-callback") stop();
 
     SOCKET conflict = INVALID_SOCKET;
-    if (variant == L"port-in-use") {
+    if (variant == L"port-in-use" || variant == L"waypoint-port-in-use") {
         conflict = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         CHECK(conflict != INVALID_SOCKET);
         const int exclusive = 1;
         CHECK(setsockopt(conflict, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
                          reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) == 0);
-        auto addr = Loopback(28999);
+        auto addr = Loopback(variant == L"port-in-use" ? 28999 : 29000);
         CHECK(bind(conflict, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     }
 
     const auto run = CreateThread(nullptr, 0, RunCallback, nullptr, 0, nullptr);
     CHECK(run);
-    if (variant == L"slow-client-stop") {
+    if (variant == L"stop-during-startup") {
+        stop();
+        CHECK(WaitForSingleObject(run, 2500) == WAIT_OBJECT_0);
+        CHECK(Connect(28999) == INVALID_SOCKET);
+        CHECK(Connect(29000) == INVALID_SOCKET);
+    } else if (variant == L"waypoint-port-in-use" || variant == L"invalid-waypoint-token") {
+        CHECK(Ready(28999, true));
+        // Allow the callback to attempt optional GPS startup; its failure must
+        // not bring down telemetry. No game natives are needed by this test.
+        Sleep(600);
+        CHECK(Connect(29000) == INVALID_SOCKET);
+        CHECK(Ready(28999, true));
+        stop();
+        CHECK(WaitForSingleObject(run, 2500) == WAIT_OBJECT_0);
+        CHECK(Connect(28999) == INVALID_SOCKET);
+        CHECK(Connect(29000) == INVALID_SOCKET);
+    } else if (variant == L"process-exit") {
+        CHECK(Ready(28999, true));
+        CHECK(Ready(29000, true));
+        // Exercise DLL_PROCESS_DETACH during process termination with live workers.
+        // CTest timeout catches a loader-lock deadlock; process owns cleanup.
+        return 0;
+    } else if (variant == L"slow-client-stop") {
         CHECK(Ready(28999, true));
         CHECK(Ready(29000, true));
         SOCKET telemetry = Connect(28999);
@@ -123,14 +147,21 @@ int wmain(int argc, wchar_t** argv) {
         stop();
         stop();  // idempotent
         CHECK(WaitForSingleObject(run, 2500) == WAIT_OBJECT_0);
-        CHECK(Ready(28999, false));
-        CHECK(Ready(29000, false));
+        // The callback now drains workers before returning (normal case).
+        // Do not poll for later cleanup, which could conceal detached workers.
+        CHECK(Connect(28999) == INVALID_SOCKET);
+        CHECK(Connect(29000) == INVALID_SOCKET);
         closesocket(telemetry);
         closesocket(waypoint);
     } else {
         CHECK(WaitForSingleObject(run, 2500) == WAIT_OBJECT_0);
         CHECK(Connect(28999) == INVALID_SOCKET);
         CHECK(Connect(29000) == INVALID_SOCKET);
+        if (variant == L"stop-before-callback") {
+            CHECK(FreeLibrary(asi)); // never pinned before the callback activated
+            CHECK(!registered());
+            CHECK(FreeLibrary(sdk));
+        }
     }
     if (conflict != INVALID_SOCKET) closesocket(conflict);
     CloseHandle(run);

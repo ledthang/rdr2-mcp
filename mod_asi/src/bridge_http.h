@@ -32,13 +32,15 @@ inline bool header_is(std::string_view name, std::string_view expected) {
     return true;
 }
 
-inline int authorize(std::string_view request, std::string_view host, std::string_view token) {
+inline int authorize(std::string_view request, std::string_view host, std::string_view token, bool diagnostics_enabled = false) {
     if (!valid_token(token)) return 403;
     if (request.size() > max_request) return 431;
     const auto end = request.find("\r\n\r\n");
     if (end == request.npos || end + 4 != request.size()) return 400;
     const auto first = request.find("\r\n");
-    if (request.substr(0, first) != "GET /status HTTP/1.1") return 404;
+    const auto line = request.substr(0, first);
+    if (line != "GET /status HTTP/1.1" &&
+        !(diagnostics_enabled && line == "GET /diagnostics HTTP/1.1")) return 404;
     request.remove_prefix(first + 2);
     bool seen_host = false, seen_auth = false, seen_length = false;
     while (!request.empty() && request != "\r\n") {
