@@ -18,7 +18,7 @@ def _section(data):
     return {"state": "partial" if state == "partial" else "observed", "data": copy.deepcopy(data)}
 
 
-def build_context(status):
+def build_context(status, *, diagnostics_registered=False, recording_configured=False):
     """Never substitute cached/offline data. 'observed' is not UI-verified."""
     health = status.get("telemetry_health")
     health = health if isinstance(health, dict) else {}
@@ -88,9 +88,15 @@ def build_context(status):
                    "captured_at_unix_ms", "age_ms", "reconnected") if key in health} if live else None,
         "sections": sections,
         "capabilities": {name: item["state"] for name, item in sections.items()},
+        "auxiliary_capabilities": {
+            "native_diagnostics": "registered" if diagnostics_registered else "not_exposed",
+            "live_snapshot_recording": "configured" if recording_configured else "disabled",
+            "historical_replay": "offline_cli",
+        },
         "notes": [
             "One accepted native snapshot; slower readers (challenges/camp/trinkets) may be cached within it.",
             "Observed means present in the bridge sample, not independently verified in the game UI.",
+            "Diagnostic registration does not prove native probe availability; recording configuration does not prove a write.",
             "Diagnostic probes and offline replay are separate opt-in operations; never mixed into live context.",
         ],
     }

@@ -56,6 +56,11 @@ class RDR2Bridge:
         self.last_known_pid = None
         self.last_known_hwnd = None
 
+    @property
+    def snapshot_recording_configured(self) -> bool:
+        """Report opt-in configuration only; never probe storage or expose its path."""
+        return self._snapshot_recorder.store is not None
+
     def _enrich_telemetry(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """Decode zone hashes, weapon fallback hashes, and nearest landmark."""
         player = data.get("player")
