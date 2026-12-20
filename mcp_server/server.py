@@ -157,6 +157,16 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
     if local and os.environ.get("RDR2_ENABLE_MCP_HISTORY") == "1":
         register_history_summary(server)
 
+    if local and os.environ.get("RDR2_ENABLE_MCP_CHECKPOINTS") == "1":
+        from snapshot_store import SnapshotRecorder
+        if SnapshotRecorder.from_env().store is not None:
+            @server.tool(structured_output=False)
+            def rdr2_capture_checkpoint(label: str, confirm: StrictBool = False) -> str:
+                """Capture one accepted Story Mode sample; return its stored ID and portable label."""
+                if confirm is not True:
+                    return _text({"state": "confirmation_required"})
+                return call("rdr2_capture_checkpoint", label=label, confirm=confirm)
+
     if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
 
