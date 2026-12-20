@@ -1205,8 +1205,6 @@ static void TickTelemetryOnce() {
             if (weather_from && weather_to && weather_blend >= 0.0f && weather_blend <= 1.0f) {
                 snprintf(weather_json, sizeof(weather_json),
                          "{\"from_hash\":\"0x%08X\",\"to_hash\":\"0x%08X\",\"blend_to\":%.4f}",
-                snprintf(weather_json, sizeof(weather_json),
-                         "{\"from_hash\":\"0x%08X\",\"to_hash\":\"0x%08X\",\"blend_to\":%.4f}",
                          weather_from, weather_to, weather_blend);
             }
             const UINT64 effect_ped = static_cast<UINT64>(playerPed);
@@ -1524,6 +1522,8 @@ static void TickTelemetryOnce() {
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
+                weather_json,
+                drunk == NativeBool::Yes ? "true" : drunk == NativeBool::No ? "false" : "null",
                 state_hash, town_hash, town_zone_read ? "true" : "false", district_hash,
                 wp_active ? "true" : "false",
                 wpx, wpy,
