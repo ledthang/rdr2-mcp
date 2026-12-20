@@ -42,7 +42,8 @@ void build(char* output, std::size_t capacity, bool enabled, const unsigned* ver
     };
     bool ok = append("{\"available\":true,\"layout_build\":\"1.0.1491.50\"");
     for (std::size_t i = 0; ok && i < tiers.size(); ++i) {
-        ok = append(",\"%s\":{\"raw\":%u}", tiers[i].name, raw[i]);
+        ok = append(",\"%s\":{\"raw\":%u,\"level\":%u,\"max_level\":%u}",
+                    tiers[i].name, raw[i], raw[i] - 1, tiers[i].max_level);
     }
     if (ok) {
         const auto donation = read(base + donations_field);

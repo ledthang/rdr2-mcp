@@ -24,7 +24,7 @@ int main() {
     require(calls == 0 && std::strcmp(output, "{\"available\":false}") == 0);
     camp_ledger::build(output, sizeof(output), true, supported, read);
     require(calls == 9 && std::strstr(output, "\"layout_build\":\"1.0.1491.50\"") &&
-            std::strstr(output, "\"lodging\":{\"raw\":4}") &&
+            std::strstr(output, "\"lodging\":{\"raw\":4,\"level\":3,\"max_level\":3}") &&
             std::strstr(output, "\"camp_money_donated_raw\":0"));
     auto unknown = [](int) -> std::optional<std::uint32_t> { return std::nullopt; };
     camp_ledger::build(output, sizeof(output), true, supported, unknown);
