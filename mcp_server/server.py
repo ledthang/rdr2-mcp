@@ -26,7 +26,7 @@ def _text(result: dict) -> str:
     return json.dumps(result, indent=2)
 
 
-def build_server(*, local: bool, port: int) -> FastMCP:
+def build_server(*, local: bool, port: int, live_http: bool = False) -> FastMCP:
     server = FastMCP(
         "rdr2-mcp", host="127.0.0.1", port=port, streamable_http_path="/mcp",
         stateless_http=True, json_response=True, max_request_body_size=16384,
@@ -41,7 +41,7 @@ def build_server(*, local: bool, port: int) -> FastMCP:
         """Search the offline satchels, animals, camp or hunting reference."""
         return _text(query_encyclopedia(category, query))
 
-    if not local:
+    if not local and not live_http:
         return server
 
     def call(name: str, **arguments) -> str:
@@ -83,6 +83,9 @@ def build_server(*, local: bool, port: int) -> FastMCP:
     def rdr2_trinkets(filter: Trinket = "all") -> str:
         """Get trinket and talisman ownership and ingredients."""
         return call("rdr2_trinkets", filter=filter)
+
+    if not local:
+        return server
 
     from waypoint_control import exchange, token as waypoint_token
 
@@ -158,6 +161,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--transport", choices=("stdio", "streamable-http"), default="stdio")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--live-http", action="store_true", help="Opt in to read-only live telemetry over authenticated loopback HTTP")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("--port must be between 1024 and 65535")
@@ -170,7 +174,7 @@ def main():
             parser.error("HTTP requires RDR2_MCP_HTTP_TOKEN (64 lowercase hex characters)")
         if token == os.environ.get("RDR2_BRIDGE_TOKEN"):
             parser.error("Use different bearer tokens for the MCP server and native bridge")
-        server = build_server(local=False, port=args.port)
+        server = build_server(local=False, port=args.port, live_http=args.live_http)
         uvicorn.run(
             RequireLocalBearer(server.streamable_http_app(), token),
             host="127.0.0.1", port=args.port, proxy_headers=False, access_log=False,
