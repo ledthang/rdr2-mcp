@@ -36,7 +36,9 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         u.IsWindowVisible.return_value = True
         u.IsIconic.return_value = True
         with patch.object(capture.C, "WinDLL", side_effect=[u, k, g], create=True):
-            self.assertIsNone(capture._capture(1234))
+            with self.assertRaises(SystemExit) as error:
+                capture._capture(1234)
+            self.assertEqual(error.exception.code, 2)
         u.GetWindowThreadProcessId.assert_not_called()
         u.PrintWindow.assert_not_called()
         k.OpenProcess.assert_not_called()
@@ -47,7 +49,9 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
             return 100
         u.GetWindowThreadProcessId.side_effect = wrong_owner
         with patch.object(capture.C, "WinDLL", side_effect=[u, k, g], create=True):
-            self.assertIsNone(capture._capture(1234))
+            with self.assertRaises(SystemExit) as error:
+                capture._capture(1234)
+            self.assertEqual(error.exception.code, 2)
         u.PrintWindow.assert_not_called()
         k.OpenProcess.assert_not_called()
 
@@ -82,7 +86,7 @@ class CaptureTests(unittest.IsolatedAsyncioTestCase):
         frame.putpixel((0, 0), (255, 0, 0))
         png = capture.encode_png(frame)
         with (patch.dict(sys.modules, {"local_tools": SimpleNamespace(bridge=bridge)}),
-              patch("window_capture.capture_png", return_value=png) as capture_png,
+              patch("window_capture.capture_diagnostic", return_value=(png, "ok")) as capture_png,
               patch("window_capture.story_producer", side_effect=[None, "1234-1", None, "1234-1", "1234-1"])):
             refused = await local.call_tool("rdr2_screenshot", {})
             self.assertEqual(json.loads(refused[0].text)["state"], "confirmation_required")
