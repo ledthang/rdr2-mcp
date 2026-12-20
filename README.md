@@ -25,7 +25,7 @@
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
-  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. The ASI publishes a synchronized snapshot, with no shared memory export or external write path. The HTTP telemetry bridge and the HTTP MCP pilot do not accept route commands.
+  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. The ASI publishes a synchronized snapshot, with no shared memory export or external write path. The native HTTP telemetry bridge never accepts route commands; the MCP server can optionally forward confirmed GPS requests through a separate local control socket.
   2. **Non-Invasive Process Bridge (Fallback):** Reports Windows process and window metadata only when the ASI is unavailable.
 
 ---
@@ -98,7 +98,7 @@ See the [operator runbook](docs/RUNBOOK.md) for packaged installation, secrets, 
 
 ### 1. Requirements
 * Windows 10 / 11 (64-bit)
-* Python 3.12 (64-bit; matches the locked Windows dependencies)
+* Python x64 (use a version compatible with the locked wheels; Python 3.14 was used in live deployment)
 * Red Dead Redemption 2 PC (Story Mode)
 * Optional (for full native telemetry and trackers):
   * [ScriptHookRDR2](http://www.dev-c.com/rdr2/scripthookrdr2/) (`ScriptHookRDR2.dll` + ASI loader such as `dinput8.dll`)
@@ -116,7 +116,7 @@ py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requi
 
 The default entry point is FastMCP over stdio for local use. The authenticated HTTP
 server defaults to the offline encyclopedia. On Windows, opt in to authenticated
-read-only Story Mode telemetry using `--live-http`. GPS remains stdio-only.
+read-only Story Mode telemetry using `--live-http`. GPS is disabled over HTTP by default; explicitly enable it with `--http-waypoints` alongside `--live-http`.
 Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http`.
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client
@@ -169,14 +169,14 @@ The confirmation argument is a client convention, not proof of human approval.
   experimental validation, set `RDR2_ENABLE_EXPERIMENTAL_CAMP=1` in the game
   environment. Unknown/invalid data does not produce a remaining-cost estimate.
 
-### Experimental Story Mode GPS route (local stdio only)
+### Experimental Story Mode GPS route (local stdio or opt-in live HTTP)
 
 Off by default. Use only in Story Mode. Set `RDR2_ENABLE_WAYPOINTS=1` and a fresh
 `RDR2_WAYPOINT_TOKEN` (64 lowercase hex characters) in both the game and local
-stdio MCP server process environments, in addition to `RDR2_BRIDGE_TOKEN`. Keep
+MCP server process environments, in addition to `RDR2_BRIDGE_TOKEN`. Keep
 all tokens distinct and out of checked-in configuration. Restart both processes.
 This enables a separate loopback-only control socket (TCP 29000); do not expose
-it or connect it to the HTTP pilot. The stdio server verifies the connected
+it directly to the network. The MCP server verifies the connected
 socket is owned by the RDR2 process before sending the token.
 
 Call `rdr2_waypoint_session` for the instance epoch and last request ID, then
