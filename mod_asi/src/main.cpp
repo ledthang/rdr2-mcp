@@ -85,7 +85,7 @@ static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots
 static std::atomic<bool> g_diagnostics_enabled{false};
 static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
-static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
+static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
 static story_cache::Refresh g_story_sections;
@@ -1020,11 +1020,12 @@ static void PublishDiagnosticSnapshot(const char* payload) {
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
 }
 
-static void SampleDiagnostics(UINT64 player, uint32_t ped) {
+static story_cache::Identity ReadStoryIdentity();
+
+static void SampleDiagnostics(story_cache::Identity identity) {
     if (!g_diagnostics_enabled) return;
     const auto now = GetTickCount64();
-    if (g_last_diagnostic_sample && now - g_last_diagnostic_sample < diagnostics::interval_ms) return;
-    g_last_diagnostic_sample = now;
+    if (!g_diagnostic_cache.begin_probe(identity, now, diagnostics::interval_ms)) return;
     const auto invoke = [now](UINT64 hash, const UINT64* args, size_t count) {
         const auto start = GetTickCount64();
         if (start - now >= diagnostics::work_budget_ms) return diagnostics::Result{};
@@ -1037,8 +1038,12 @@ static void SampleDiagnostics(UINT64 player, uint32_t ped) {
     };
     char payload[diagnostics::capacity];
     const bool built = diagnostics::build(payload, sizeof(payload),
-        g_game_file_version_known ? g_game_file_version : nullptr, ped, invoke);
-    PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
+        g_game_file_version_known ? g_game_file_version : nullptr,
+        static_cast<uint32_t>(identity.ped), invoke);
+    const bool accepted = built && AllowStorySample(static_cast<UINT64>(identity.player)) &&
+        g_diagnostic_cache.accepts(ReadStoryIdentity());
+    if (!accepted) g_diagnostic_cache.invalidate();
+    PublishDiagnosticSnapshot(accepted ? payload : "null");
 }
 
 static void ResetNearbyAnimals();
@@ -1050,7 +1055,10 @@ static void PublishStorySnapshot(const char* payload) {
     if (!strcmp(payload, "null")) {
         g_story_sections.invalidate();
         ResetNearbyAnimals();
-        if (g_diagnostics_enabled) PublishDiagnosticSnapshot("null");
+        if (g_diagnostics_enabled) {
+            g_diagnostic_cache.invalidate();
+            PublishDiagnosticSnapshot("null");
+        }
     }
 }
 
@@ -1400,8 +1408,11 @@ static void TickTelemetryOnce() {
     const bool payload_complete = payload_written > 0 &&
         static_cast<size_t>(payload_written) < sizeof(local_buf);
     const bool accepted = story && payload_complete;
+    // Clear diagnostics from the old player/ped before making new core data visible.
+    if (accepted && g_diagnostics_enabled && g_diagnostic_cache.track(identity))
+        PublishDiagnosticSnapshot("null");
     PublishStorySnapshot(accepted ? local_buf : "null");
-    if (accepted) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    if (accepted) SampleDiagnostics(identity);
 
     InterlockedExchange(&g_inTick, 0);
 }
