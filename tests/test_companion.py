@@ -39,6 +39,17 @@ class CompanionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(format_camp_upgrades({"available": True})["available"])
         self.assertFalse(format_trinkets({"owned": {}, "ingredients": {}})["trinkets_available"])
 
+    def test_spoiler_aliases_fail_closed(self):
+        for category in ("legendary", "animal", "animals", "trinket", "talisman",
+                         "camp", "ledger", "upgrade", "upgrades"):
+            for alias in (category, category.upper(), " " + category + " "):
+                with self.subTest(alias=alias):
+                    for chapter in (None, 1):
+                        self.assertEqual(encyclopedia_lookup(alias, "", chapter=chapter)["state"],
+                                         "chapter_required")
+                    self.assertNotIn("state", encyclopedia_lookup(alias, "", chapter=2))
+                    self.assertNotIn("state", encyclopedia_lookup(alias, "", allow_spoilers=True))
+
     def test_private_http_hosts(self):
         self.assertEqual(server.private_http_hosts("127.0.0.1", [], 8765), ())
         self.assertEqual(server.private_http_hosts("0.0.0.0", ["10.6.10.106"], 8765),
