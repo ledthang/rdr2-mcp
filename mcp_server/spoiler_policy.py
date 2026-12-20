@@ -6,7 +6,9 @@ from encyclopedia import query_encyclopedia
 def encyclopedia_lookup(category, query, chapter=None, allow_spoilers=False):
     if chapter is not None and not 1 <= chapter <= 8:
         return {"error": "chapter must be 1 through 8 (7/8 = epilogue)"}
-    if not allow_spoilers and category in ("animals", "camp") and (chapter is None or chapter < 2):
+    category = category.lower().strip()
+    gated = {"legendary", "animal", "animals", "trinket", "talisman", "camp", "ledger", "upgrade", "upgrades"}
+    if not allow_spoilers and category in gated and (chapter is None or chapter < 2):
         return {"state": "chapter_required", "note": "Supply your current chapter to see this reference."}
     return query_encyclopedia(category, query)
 
