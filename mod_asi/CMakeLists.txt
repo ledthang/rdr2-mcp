@@ -27,6 +27,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 target_link_libraries(${PROJECT_NAME}
     ws2_32
     user32
+    bcrypt
 )
 
 if(MSVC)
@@ -51,4 +52,11 @@ if(BUILD_TESTING)
     add_executable(story_mode_test ../tests/test_story_mode.cpp)
     target_include_directories(story_mode_test PRIVATE src)
     add_test(NAME story_mode_fails_closed COMMAND story_mode_test)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(waypoint_queue_test ../tests/test_waypoint_queue.cpp)
+    target_include_directories(waypoint_queue_test PRIVATE src)
+    add_test(NAME waypoint_queue_safety COMMAND waypoint_queue_test)
+    set_tests_properties(waypoint_queue_safety PROPERTIES TIMEOUT 15)
 endif()
