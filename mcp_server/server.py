@@ -9,7 +9,7 @@ import json
 import logging
 from typing import Dict, Any, List
 
-from bridge import RDR2Bridge, LANDMARKS
+from bridge import RDR2Bridge
 from camp_upgrades import format_camp_upgrades, CAMP_UPGRADE_CATALOG
 from challenges import format_challenges, CHALLENGE_CATALOG
 from encyclopedia import query_encyclopedia
@@ -137,22 +137,6 @@ TOOLS = [
                 }
             },
             "required": ["action"],
-            "additionalProperties": False
-        }
-    },
-    {
-        "name": "rdr2_set_waypoint",
-        "description": "Sets an in-game GPS waypoint to specific coordinates or named landmark.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "landmark": {
-                    "type": "string",
-                    "description": "Landmark name (e.g. 'Valentine', 'Horseshoe Overlook', 'Emerald Ranch Fence', 'Rhodes Fence', 'Saint Denis Fence', 'Van Horn Fence', 'Big Valley Trapper', 'Riggs Station Trapper', 'Saint Denis Trapper')."
-                },
-                "x": {"type": "number", "description": "World X coordinate."},
-                "y": {"type": "number", "description": "World Y coordinate."}
-            },
             "additionalProperties": False
         }
     },
@@ -285,59 +269,6 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
     elif name == "rdr2_send_input":
         action = arguments.get("action", "")
         return bridge.send_game_action(action)
-
-    elif name == "rdr2_set_waypoint":
-        landmark = arguments.get("landmark", "").lower().strip()
-        coords = None
-        if landmark in LANDMARKS:
-            coords = LANDMARKS[landmark]
-        elif "x" in arguments and "y" in arguments:
-            coords = {"x": arguments["x"], "y": arguments["y"]}
-
-        if not coords:
-            return {
-                "success": False,
-                "error": f"Unknown landmark '{landmark}'. Known landmarks: {list(LANDMARKS.keys())} or provide x,y."
-            }
-
-        # Attempt to post to native bridge if present (single-packet HTTP POST)
-        native_result = None
-        try:
-            import socket
-            body = json.dumps({"x": coords["x"], "y": coords["y"], "z": coords.get("z", 0.0)}).encode("utf-8")
-            raw_req = (
-                f"POST /waypoint HTTP/1.1\r\n"
-                f"Host: 127.0.0.1:{bridge.port}\r\n"
-                f"Content-Type: application/json\r\n"
-                f"Content-Length: {len(body)}\r\n"
-                f"Connection: close\r\n\r\n"
-            ).encode("ascii") + body
-            with socket.create_connection(("127.0.0.1", bridge.port), timeout=0.15) as sock:
-                sock.sendall(raw_req)
-                resp_raw = sock.recv(4096).decode("utf-8", errors="ignore")
-                if "200 OK" in resp_raw:
-                    native_result = "Set directly via ScriptHook native bridge."
-        except Exception:
-            pass
-
-        if native_result is None:
-            mem_res = bridge.set_waypoint_memory(coords["x"], coords["y"], coords.get("z", 0.0))
-            if mem_res.get("success"):
-                native_result = f"Set via direct ScriptHook memory bridge ({mem_res.get('detail', 'ok')})."
-            else:
-                return {
-                    "success": False,
-                    "target": landmark or "Custom Coords",
-                    "coords": coords,
-                    "error": mem_res.get("error", "Native bridge unavailable.")
-                }
-
-        return {
-            "success": True,
-            "target": landmark or "Custom Coords",
-            "coords": coords,
-            "native_bridge": native_result
-        }
 
     elif name == "rdr2_encyclopedia":
         category = arguments.get("category", "")

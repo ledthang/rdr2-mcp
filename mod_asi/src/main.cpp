@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include "bridge_http.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -60,7 +61,7 @@ static uint8_t          g_origScriptWaitBytes[16] = {0};
 extern "C" {
 __declspec(dllexport) char g_json_buf[16384] = "{\"bridge\":\"initializing\",\"bridge_active\":true,\"in_game\":false}";
 
-// Pending waypoint command from HTTP POST /waypoint or direct memory bridge
+// Legacy pending waypoint command; HTTP access is read-only
 __declspec(dllexport) volatile LONG g_pending_wp = 0;
 __declspec(dllexport) float g_wp_x = 0.0f;
 __declspec(dllexport) float g_wp_y = 0.0f;
@@ -628,22 +629,71 @@ static const char* LookupWeaponName(uint32_t hash) {
     return nullptr;
 }
 
-static bool ExtractJsonFloat(const char* body, const char* key, float* out_val) {
-    char pattern[32];
-    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    const char* p = strstr(body, pattern);
-    if (!p) return false;
-    p += strlen(pattern);
-    while (*p && (*p == ' ' || *p == ':' || *p == '\t')) p++;
-    if (!*p) return false;
-    char* endp = nullptr;
-    float v = strtof(p, &endp);
-    if (endp == p) return false;
-    *out_val = v;
+static bool SendAll(SOCKET client, const char* data, int count) {
+    while (count > 0) {
+        int sent = send(client, data, count, 0);
+        if (sent <= 0) return false;
+        data += sent;
+        count -= sent;
+    }
     return true;
 }
 
+static void ServeTelemetry(SOCKET client, std::string_view host, std::string_view token) {
+    char request[bridge_http::max_request] = {};
+    size_t used = 0;
+    const ULONGLONG deadline = GetTickCount64() + 500;
+    int status = 431;
+    while (used < sizeof(request)) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return;
+        const DWORD remaining = static_cast<DWORD>(deadline - now);
+        if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+                       reinterpret_cast<const char*>(&remaining), sizeof(remaining)) != 0) return;
+        const int n = recv(client, request + used, static_cast<int>(sizeof(request) - used), 0);
+        if (n <= 0) return;
+        used += n;
+        const std::string_view view(request, used);
+        if (view.find("\r\n\r\n") != view.npos) {
+            status = bridge_http::authorize(view, host, token);
+            break;
+        }
+    }
+    char body[sizeof(g_json_buf)];
+    const char* reason = nullptr;
+    switch (status) {
+    case 200:
+        reason = "OK";
+        EnterCriticalSection(&g_cs);
+        snprintf(body, sizeof(body), "%s", g_json_buf);
+        LeaveCriticalSection(&g_cs);
+        break;
+    case 403: reason = "Forbidden"; break;
+    case 404: reason = "Not Found"; break;
+    case 431: reason = "Request Header Fields Too Large"; break;
+    default: reason = "Bad Request"; break;
+    }
+    if (status != 200) snprintf(body, sizeof(body), "{\"error\":\"Request rejected\"}");
+    const DWORD write_timeout = 500;
+    if (setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
+                   reinterpret_cast<const char*>(&write_timeout), sizeof(write_timeout)) != 0) return;
+    char header[256];
+    const int body_len = static_cast<int>(strlen(body));
+    const int size = snprintf(header, sizeof(header),
+        "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
+        "Cache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+        status, reason, body_len);
+    if (size > 0 && size < static_cast<int>(sizeof(header)) && SendAll(client, header, size)) {
+        SendAll(client, body, body_len);
+    }
+}
+
 static DWORD WINAPI HttpServerThread(LPVOID) {
+    char token[bridge_http::token_size + 1]{};
+    const auto token_len = GetEnvironmentVariableA("RDR2_BRIDGE_TOKEN", token, sizeof(token));
+    if (token_len != bridge_http::token_size || !bridge_http::valid_token(token)) return 1;
+    char host[32];
+    snprintf(host, sizeof(host), "127.0.0.1:%u", static_cast<unsigned>(SERVER_PORT));
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
 
@@ -652,10 +702,14 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
         WSACleanup();
         return 1;
     }
-    g_listen_sock = listen_sock;
-
     int opt = 1;
-    setsockopt(listen_sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&opt, sizeof(opt));
+    if (setsockopt(listen_sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                   reinterpret_cast<const char*>(&opt), sizeof(opt)) != 0) {
+        closesocket(listen_sock);
+        WSACleanup();
+        return 1;
+    }
+    g_listen_sock = listen_sock;
 
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
@@ -670,7 +724,12 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
         return 1;
     }
 
-    listen(listen_sock, 8);
+    if (listen(listen_sock, 8) == SOCKET_ERROR) {
+        closesocket(listen_sock);
+        g_listen_sock = INVALID_SOCKET;
+        WSACleanup();
+        return 1;
+    }
 
     while (g_running) {
         fd_set read_fds;
@@ -685,49 +744,7 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
         if (sel > 0 && FD_ISSET(listen_sock, &read_fds)) {
             SOCKET client_sock = accept(listen_sock, nullptr, nullptr);
             if (client_sock != INVALID_SOCKET) {
-                char req_buf[4096];
-                memset(req_buf, 0, sizeof(req_buf));
-                int bytes = recv(client_sock, req_buf, sizeof(req_buf) - 1, 0);
-                if (bytes > 0) {
-                    char resp_body[16384];
-                    if (strncmp(req_buf, "POST /waypoint", 14) == 0) {
-                        const char* hdr_end = strstr(req_buf, "\r\n\r\n");
-                        if (hdr_end && *(hdr_end + 4) == '\0' && bytes < (int)sizeof(req_buf) - 1) {
-                            int extra = recv(client_sock, req_buf + bytes, (int)sizeof(req_buf) - 1 - bytes, 0);
-                            if (extra > 0) bytes += extra;
-                        }
-                        const char* body = hdr_end ? (hdr_end + 4) : req_buf;
-                        float x = 0.0f, y = 0.0f, z = 0.0f;
-                        if (ExtractJsonFloat(body, "x", &x) && ExtractJsonFloat(body, "y", &y)) {
-                            ExtractJsonFloat(body, "z", &z);
-                            g_wp_x = x;
-                            g_wp_y = y;
-                            g_wp_z = z;
-                            InterlockedExchange(&g_pending_wp, 1);
-                            snprintf(resp_body, sizeof(resp_body),
-                                     "{\"success\":true,\"queued\":{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}}", x, y, z);
-                        } else {
-                            snprintf(resp_body, sizeof(resp_body),
-                                     "{\"success\":false,\"error\":\"Invalid waypoint JSON body\"}");
-                        }
-                    } else {
-                        EnterCriticalSection(&g_cs);
-                        snprintf(resp_body, sizeof(resp_body), "%s", g_json_buf);
-                        LeaveCriticalSection(&g_cs);
-                    }
-
-                    char header[512];
-                    int body_len = (int)strlen(resp_body);
-                    int hdr_len = snprintf(header, sizeof(header),
-                        "HTTP/1.1 200 OK\r\n"
-                        "Content-Type: application/json\r\n"
-                        "Access-Control-Allow-Origin: *\r\n"
-                        "Content-Length: %d\r\n"
-                        "Connection: close\r\n\r\n",
-                        body_len);
-                    send(client_sock, header, hdr_len, 0);
-                    send(client_sock, resp_body, body_len, 0);
-                }
+                ServeTelemetry(client_sock, host, token);
                 closesocket(client_sock);
             }
         }
