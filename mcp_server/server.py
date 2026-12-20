@@ -11,6 +11,8 @@ import sys
 import threading
 from typing import Literal
 
+from pydantic import StrictInt
+
 import uvicorn
 from mcp.server.fastmcp import FastMCP, Image
 from mcp.server.transport_security import TransportSecuritySettings
@@ -47,6 +49,16 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
 
     if not local and not live_http:
         return server
+
+    @server.tool(structured_output=False)
+    def rdr2_plan_satchel_materials(
+        satchel: Literal["tonics", "ingredients", "kit", "provisions", "materials", "valuables"],
+        chapter: StrictInt,
+        confirmed_counts: dict[str, StrictInt] | None = None,
+    ) -> str:
+        """Compare a regular Pearson satchel recipe with counts verified by the player."""
+        from satchel_plan import plan
+        return _text(plan(satchel, chapter, confirmed_counts))
 
     call_lock = threading.Lock()
     diagnostics_registered = not local and live_http and http_diagnostics
@@ -139,6 +151,9 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
                 process = bridge.find_game_process()
                 return _text(reader.read(process["pid"] if process else None))
 
+    if local or live_http:
+        register_planning(server, call, permit_bookmarks=local)
+
     if local or (live_http and http_waypoints and sys.platform == "win32"):
         register_waypoints(server)
 
@@ -146,6 +161,25 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         register_screenshot(server)
 
     return server
+
+
+def register_planning(server: FastMCP, call, *, permit_bookmarks: bool):
+    @server.tool(structured_output=False)
+    def rdr2_plan_activity(
+        category: Literal["town", "landmark", "trapper", "fence", "hunting_area"],
+        chapter: int | None = None, radius_m: float = 5000, limit: int = 3,
+    ) -> str:
+        """Advisory nearby static references only. No routes, guaranteed destinations or spawns."""
+        return call("rdr2_plan_activity", category=category, chapter=chapter,
+                    radius_m=radius_m, limit=limit)
+
+    if permit_bookmarks and os.environ.get("RDR2_ENABLE_BOOKMARKS") == "1":
+        @server.tool(structured_output=False)
+        def rdr2_create_bookmark(label: str, confirm: bool = False) -> str:
+            """Return a portable bookmark of the current Story Mode position. Never writes or sets GPS."""
+            if confirm is not True:
+                return _text({"state": "confirmation_required"})
+            return call("rdr2_create_bookmark", label=label, confirm=confirm)
 
 
 def register_waypoints(server: FastMCP):
