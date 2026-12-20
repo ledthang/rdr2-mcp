@@ -307,3 +307,15 @@ When both replay records contain the bounded horse attachment payload,
 never mean an empty slot or item loss; the two samples could even show
 different active horses. `--warnings` can flag that a previously observed
 slot is not observed in the newer record; it does not infer loss or quantity.
+
+For an explicit reusable checkpoint, select an existing telemetry record ID
+and export its labeled summary-only copy to a file you choose:
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server\snapshot_cli.py --db <private-db> checkpoint 12 --label "Start of run" > start.json
+```
+
+The checkpoint deliberately omits coordinates, inventory and unrelated raw
+sample data. Compare the file with a later replay record or another checkpoint
+using `session_summary.py`. The CLI reads existing history only and writes
+JSON to stdout; it neither marks a live sample nor changes the database.

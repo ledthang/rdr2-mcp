@@ -8,6 +8,8 @@ import re
 _MAX_RECORD = 256 * 1024
 _HASH = re.compile(r"0x[0-9A-Fa-f]{8}")
 _SLOTS = (5, 6, 7)
+_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,47}")
+_PRODUCER = re.compile(r"[0-9]{1,10}-[0-9]{1,20}")
 
 
 def _int(value, minimum=0, maximum=2**53-1):
@@ -116,12 +118,42 @@ def summarize(before, after, *, include_warnings=False):
             if slot["state"] == "not_observed_after":
                 warnings.append({"kind": "cargo_observation_missing", "slot": slot["slot"],
                                  "note": "Not observed in the newer sample; does not establish item loss."})
+    def label(row):
+        meta = row.get("checkpoint")
+        value = meta.get("label") if isinstance(meta, dict) else None
+        return value if isinstance(value, str) and _LABEL.fullmatch(value) else None
+
     return {"historical": True, "elapsed_ms": newer[2] - older[2],
+            "checkpoint_labels": {"before": label(before), "after": label(after)},
             "sequence_span": [older[1], newer[1]], "net_changes": fields,
             "warnings_requested": include_warnings, "warnings": warnings,
             "cargo_state": cargo_state, "cargo_observation_changes": cargo_changes,
             "cargo_coverage": ("Absent data does not imply empty slots or item loss; "
                                "the selected horse may differ between samples.")}
+
+
+def build_checkpoint(row, label):
+    """Portable summary-only copy of one explicitly selected recorded sample."""
+    if not isinstance(label, str) or not _LABEL.fullmatch(label):
+        raise ValueError("invalid checkpoint label")
+    producer, sequence, captured, player, cargo = _snapshot(row)
+    if not _PRODUCER.fullmatch(producer):
+        raise ValueError("invalid checkpoint producer")
+    summary = {}
+    for field, maximum in (("cash_cents", 2**31-1), ("bounty_raw", 2**31-1),
+                           ("health_core", 100), ("stamina_core", 100), ("dead_eye_core", 100)):
+        value = _int(player.get(field), 0, maximum)
+        if value is not None:
+            summary[field] = value
+    telemetry = {"player": summary}
+    if cargo is not None:
+        telemetry["horse"] = {"active": True, "cargo": {"state": "partial",
+            "coverage": "attachments_only",
+            "slots": [{"slot": slot, "state": "observed", **item} for slot, item in sorted(cargo.items())]}}
+    return {"format_version": 1, "historical": True, "kind": "telemetry",
+            "checkpoint": {"format_version": 1, "label": label, "coverage": "summary_only"},
+            "payload": {"schema_version": 2, "producer_id": producer, "sequence": sequence,
+                        "captured_at_unix_ms": captured, "telemetry": telemetry}}
 
 
 def _read_record(path):

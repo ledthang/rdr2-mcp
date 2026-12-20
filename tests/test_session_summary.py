@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp_server"))
-from session_summary import summarize
+from session_summary import build_checkpoint, summarize
 
 
 def record(seq, **player):
@@ -69,3 +69,18 @@ class SessionSummaryTests(unittest.TestCase):
         bad = summarize(first, second, include_warnings=True)
         self.assertEqual(bad["cargo_state"], "unavailable")
         self.assertEqual(bad["cargo_observation_changes"], [])
+
+    def test_checkpoint_is_summary_only_and_comparable(self):
+        first = record(1, cash_cents=100, coords={"x": 7}, name="private payload")
+        second = record(2, cash_cents=150)
+        checkpoint = build_checkpoint(first, "Start of run")
+        self.assertEqual(checkpoint["checkpoint"]["label"], "Start of run")
+        self.assertEqual(checkpoint["payload"]["telemetry"]["player"], {"cash_cents": 100})
+        comparison = summarize(checkpoint, second)
+        self.assertEqual(comparison["net_changes"]["cash_cents"]["delta"], 50)
+        self.assertEqual(comparison["checkpoint_labels"], {"before": "Start of run", "after": None})
+        with self.assertRaises(ValueError):
+            build_checkpoint(first, "/invalid/path")
+        first["historical"] = False
+        with self.assertRaises(ValueError):
+            build_checkpoint(first, "Fresh samples are not checkpoints")
