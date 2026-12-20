@@ -101,7 +101,9 @@ are listed. This is not approval for a LAN, internet or production deployment.
 ## Roll back
 
 1. Stop the MCP client, HTTP pilot and game. Confirm `RDR2.exe` has exited
-   before replacing or removing the ASI. Do not hot-reload or unload it.
+   before replacing or removing the ASI. Once activated, the bridge remains
+   loaded until the game exits; hot reload is unsupported. A cooperative stop
+   can close its listeners inside the process, but does not unload the ASI.
 2. Remove `RDR2_MCP_Bridge.asi` or restore the known-good ASI with its matching
    Python server. Leave unrelated mods and the loader alone.
 3. Remove the MCP client entry and MCPHub upstream if no longer used. Revoke

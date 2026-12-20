@@ -53,8 +53,8 @@ static fn_getGlobalPtr_t     fn_getGlobalPtr     = nullptr;
 static HMODULE          g_hModule = nullptr;
 static std::atomic<bool> g_running{true};
 static volatile LONG    g_inTick = 0;
-static LONG             g_server_started = 0;
-static SOCKET           g_listen_sock = INVALID_SOCKET;
+static std::atomic<bool> g_server_started{false};
+static std::atomic<bool> g_http_ready{false};
 
 struct SnapshotLock {
     SRWLOCK value = SRWLOCK_INIT;
@@ -625,14 +625,19 @@ static const char* LookupWeaponName(uint32_t hash) {
     return nullptr;
 }
 
-static bool SendAll(SOCKET client, const char* data, int count) {
-    while (count > 0) {
+static bool SendAll(SOCKET client, const char* data, int count, ULONGLONG deadline) {
+    while (count > 0 && g_running) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return false;
+        const DWORD remaining = static_cast<DWORD>(deadline - now);
+        if (setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
+                       reinterpret_cast<const char*>(&remaining), sizeof(remaining)) != 0) return false;
         int sent = send(client, data, count, 0);
         if (sent <= 0) return false;
         data += sent;
         count -= sent;
     }
-    return true;
+    return count == 0;
 }
 
 static unsigned long long CaptureFileTime() {
@@ -649,7 +654,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
     size_t used = 0;
     const ULONGLONG deadline = GetTickCount64() + 500;
     int status = 431;
-    while (used < sizeof(request)) {
+    while (g_running && used < sizeof(request)) {
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) return;
         const DWORD remaining = static_cast<DWORD>(deadline - now);
@@ -664,6 +669,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
             break;
         }
     }
+    if (!g_running) return;
     char body[SNAPSHOT_CAPACITY + 1024];
     const char* reason = nullptr;
     switch (status) {
@@ -683,17 +689,16 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
     default: reason = "Bad Request"; break;
     }
     if (status != 200) snprintf(body, sizeof(body), "{\"error\":\"Request rejected\"}");
-    const DWORD write_timeout = 500;
-    if (setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
-                   reinterpret_cast<const char*>(&write_timeout), sizeof(write_timeout)) != 0) return;
     char header[256];
     const int body_len = static_cast<int>(strlen(body));
     const int size = snprintf(header, sizeof(header),
         "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n"
         "Cache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
         status, reason, body_len);
-    if (size > 0 && size < static_cast<int>(sizeof(header)) && SendAll(client, header, size)) {
-        SendAll(client, body, body_len);
+    const auto write_deadline = GetTickCount64() + 500;
+    if (size > 0 && size < static_cast<int>(sizeof(header)) &&
+        SendAll(client, header, size, write_deadline)) {
+        SendAll(client, body, body_len, write_deadline);
     }
 }
 
@@ -708,7 +713,7 @@ static void ServeWaypoint(SOCKET client) {
     char raw[waypoint::wire::request_size];
     std::size_t used = 0;
     const ULONGLONG deadline = GetTickCount64() + 300;
-    while (used < sizeof(raw)) {
+    while (g_running && used < sizeof(raw)) {
         const ULONGLONG now = GetTickCount64();
         if (now >= deadline) return;
         const DWORD timeout = static_cast<DWORD>(deadline - now);
@@ -720,7 +725,7 @@ static void ServeWaypoint(SOCKET client) {
     }
     // One exact frame followed by EOF: reject pipelining or trailing bytes.
     const ULONGLONG now = GetTickCount64();
-    if (now >= deadline) return;
+    if (!g_running || now >= deadline) return;
     const DWORD timeout = static_cast<DWORD>(deadline - now);
     if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
                    reinterpret_cast<const char*>(&timeout), sizeof(timeout)) != 0) return;
@@ -741,13 +746,17 @@ static void ServeWaypoint(SOCKET client) {
     const int length = snprintf(reply, sizeof(reply), "{\"epoch\":\"%016llx\",\"state\":\"%s\",\"last_id\":%llu}\n",
                                 g_waypoint_epoch, state,
                                 static_cast<unsigned long long>(g_waypoints->last_id()));
-    if (length > 0 && length < static_cast<int>(sizeof(reply)) &&
-        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
-                   reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0)
-        SendAll(client, reply, length);
+    if (length > 0 && length < static_cast<int>(sizeof(reply)))
+        SendAll(client, reply, length, deadline);
+}
+
+static bool SetNonblocking(SOCKET socket, bool enabled) {
+    u_long mode = enabled ? 1 : 0;
+    return ioctlsocket(socket, FIONBIO, &mode) == 0;
 }
 
 static DWORD WINAPI WaypointServerThread(LPVOID) {
+    if (!g_running) return 0;
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
     const SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -760,7 +769,7 @@ static DWORD WINAPI WaypointServerThread(LPVOID) {
     if (setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
                    reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) != 0 ||
         bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-        listen(sock, 4) != 0) {
+        listen(sock, 4) != 0 || !SetNonblocking(sock, true)) {
         closesocket(sock);
         WSACleanup();
         return 1;
@@ -775,7 +784,7 @@ static DWORD WINAPI WaypointServerThread(LPVOID) {
         if (g_running && selected > 0) {
             const SOCKET client = accept(sock, nullptr, nullptr);
             if (client != INVALID_SOCKET) {
-                ServeWaypoint(client);
+                if (SetNonblocking(client, false)) ServeWaypoint(client);
                 closesocket(client);
             }
         }
@@ -805,7 +814,8 @@ static void StartWaypointServer() {
     else g_waypoints.reset();
 }
 
-static DWORD WINAPI HttpServerThread(LPVOID) {
+static DWORD RunHttpServer() {
+    if (!g_running) return 0;
     char token[bridge_http::token_size + 1]{};
     const auto token_len = GetEnvironmentVariableA("RDR2_BRIDGE_TOKEN", token, sizeof(token));
     if (token_len != bridge_http::token_size || !bridge_http::valid_token(token)) return 1;
@@ -826,7 +836,6 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
         WSACleanup();
         return 1;
     }
-    g_listen_sock = listen_sock;
 
     sockaddr_in server_addr;
     memset(&server_addr, 0, sizeof(server_addr));
@@ -836,18 +845,17 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
 
     if (bind(listen_sock, (sockaddr*)&server_addr, sizeof(server_addr)) == SOCKET_ERROR) {
         closesocket(listen_sock);
-        g_listen_sock = INVALID_SOCKET;
         WSACleanup();
         return 1;
     }
 
-    if (listen(listen_sock, 8) == SOCKET_ERROR) {
+    if (listen(listen_sock, 8) == SOCKET_ERROR || !SetNonblocking(listen_sock, true)) {
         closesocket(listen_sock);
-        g_listen_sock = INVALID_SOCKET;
         WSACleanup();
         return 1;
     }
 
+    g_http_ready.store(true);
     while (g_running) {
         fd_set read_fds;
         FD_ZERO(&read_fds);
@@ -855,24 +863,27 @@ static DWORD WINAPI HttpServerThread(LPVOID) {
 
         timeval tv;
         tv.tv_sec = 0;
-        tv.tv_usec = 500000;
+        tv.tv_usec = 100000;
         int sel = select(0, &read_fds, nullptr, nullptr, &tv);
-        if (!g_running) break;
+        if (!g_running || sel == SOCKET_ERROR) break;
         if (sel > 0 && FD_ISSET(listen_sock, &read_fds)) {
             SOCKET client_sock = accept(listen_sock, nullptr, nullptr);
             if (client_sock != INVALID_SOCKET) {
-                ServeTelemetry(client_sock, host, token);
+                if (SetNonblocking(client_sock, false)) ServeTelemetry(client_sock, host, token);
                 closesocket(client_sock);
             }
         }
     }
 
-    if (g_listen_sock != INVALID_SOCKET) {
-        closesocket(g_listen_sock);
-        g_listen_sock = INVALID_SOCKET;
-    }
+    closesocket(listen_sock);
     WSACleanup();
     return 0;
+}
+
+static DWORD WINAPI HttpServerThread(LPVOID) {
+    const DWORD result = RunHttpServer();
+    g_running.store(false);
+    return result;
 }
 
 // SDK native signatures: alloc8or/rdr3-nativedb-data, NETWORK and PLAYER.
@@ -1162,20 +1173,38 @@ static bool VerifyWaypointStory() {
     return ReadModeBool(0xD42BD6EB2E0F1677ULL, &ped) == NativeBool::Yes &&
         AllowStorySample(static_cast<UINT64>(player));
 }
+// In-process integration only; never exposed on either socket or through MCP.
+extern "C" __declspec(dllexport) void Rdr2McpRequestStop() {
+    g_running.store(false);
+}
+
 static void ScriptMain() {
-    // Reach this point only when the supported ScriptHook callback runs.
-    if (InterlockedCompareExchange(&g_server_started, 1, 0) == 0) {
-        HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
-        if (!worker) {
-            InterlockedExchange(&g_server_started, 0);
-            return;
-        }
-        CloseHandle(worker);
-        StartWaypointServer();
+    // The supported callback is invoked outside DLL attach. The plugin is
+    // process-lifetime once activated; ScriptHook has no pre-unload drain hook.
+    if (!g_running || g_server_started.exchange(true)) return;
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                            GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            reinterpret_cast<LPCWSTR>(&g_server_started), &module)) {
+        Rdr2McpRequestStop();
+        return;
     }
+    const HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
+    if (!worker) {
+        Rdr2McpRequestStop();
+        return;
+    }
+    CloseHandle(worker);
+    bool initialized = false;
     while (g_running) {
-        if (g_waypoints) g_waypoints->tick(GetTickCount64(), VerifyWaypointStory, DispatchWaypoint);
-        TickTelemetryOnce();
+        if (g_http_ready) {
+            if (!initialized) {
+                StartWaypointServer();
+                initialized = true;
+            }
+            if (g_waypoints) g_waypoints->tick(GetTickCount64(), VerifyWaypointStory, DispatchWaypoint);
+            TickTelemetryOnce();
+        }
         fn_scriptWait(200);
     }
 }
@@ -1196,7 +1225,7 @@ static bool ResolveScriptHook() {
             fn_nativeInit && fn_nativePush64 && fn_nativeCall);
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID reserved) {
     switch (ul_reason_for_call) {
     case DLL_PROCESS_ATTACH:
         DisableThreadLibraryCalls(hModule);
@@ -1206,12 +1235,10 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
         }
         break;
     case DLL_PROCESS_DETACH:
-        g_running.store(false);
-        if (g_listen_sock != INVALID_SOCKET) {
-            closesocket(g_listen_sock);
-            g_listen_sock = INVALID_SOCKET;
-        }
-        if (fn_scriptUnregister && g_hModule) {
+        // Process exit reclaims sockets. Do not call out to ScriptHook or
+        // Winsock under the loader lock during process termination.
+        // An unactivated explicit unload only unregisters its SDK callback.
+        if (!reserved && fn_scriptUnregister && g_hModule) {
             fn_scriptUnregister(g_hModule);
         }
         break;

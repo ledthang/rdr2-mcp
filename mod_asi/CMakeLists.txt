@@ -60,3 +60,17 @@ if(BUILD_TESTING)
     add_test(NAME waypoint_queue_safety COMMAND waypoint_queue_test)
     set_tests_properties(waypoint_queue_safety PROPERTIES TIMEOUT 15)
 endif()
+
+if(BUILD_TESTING AND MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_library(fake_scripthook SHARED ../tests/fake_scripthook.cpp)
+    set_target_properties(fake_scripthook PROPERTIES PREFIX "" OUTPUT_NAME "ScriptHookRDR2")
+    add_executable(native_lifecycle_test ../tests/test_native_lifecycle.cpp)
+    target_link_libraries(native_lifecycle_test PRIVATE ws2_32)
+    foreach(variant no-hook before-callback invalid-token port-in-use slow-client-stop)
+        add_test(NAME native_lifecycle_${variant}
+            COMMAND native_lifecycle_test ${variant}
+            "$<TARGET_FILE:fake_scripthook>" "$<TARGET_FILE:${PROJECT_NAME}>")
+        set_tests_properties(native_lifecycle_${variant} PROPERTIES
+            TIMEOUT 15 RESOURCE_LOCK native_loopback_ports)
+    endforeach()
+endif()
