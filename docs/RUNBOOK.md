@@ -7,10 +7,12 @@ with it installed. The offline encyclopedia needs no game or ASI.
 
 1. Exit RDR2 fully. Keep a backup of the current plugin and Python configuration
    if upgrading. Pick a successful [Windows CI run](https://github.com/ledthang/rdr2-mcp/actions/workflows/windows-ci.yml)
-   on the desired commit and download its `rdr2-mcp-windows-x64` artifact. Run
-   `Get-FileHash .\rdr2-mcp-windows-x64.zip -Algorithm SHA256` in PowerShell,
-   compare it with the included `SHA256SUMS.txt`, then extract it. The checksum
-   checks consistency with that run; it is not a separate publisher signature.
+   on the desired commit and download its `rdr2-mcp-windows-x64` artifact.
+   Extract the downloaded **outer** archive into a separate staging directory.
+   In that directory, run `Get-FileHash .\rdr2-mcp-windows-x64.zip -Algorithm SHA256`
+   on the **inner** package ZIP and compare it with its sibling `SHA256SUMS.txt`.
+   Only then extract the inner package. The checksum checks consistency with
+   that run; it is not a separate publisher signature.
    For a source build, use the README's CMake build from the same commit.
 2. In the extracted package or checkout, use Python 3.12 x64:
 
