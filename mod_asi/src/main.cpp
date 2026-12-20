@@ -1082,20 +1082,31 @@ static void TickTelemetryOnce() {
             if (wp_active) {
                 call_vec3_0(0x29B30D07C3F7873BULL, &wpx, &wpy, &wpz);                    // _GET_WAYPOINT_COORDS
             }
-            // Horse telemetry
-            int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);         // IS_PED_ON_MOUNT
-            int mount = call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed);            // GET_MOUNT
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed);            // _GET_LAST_MOUNT
-            }
-            if (!mount || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) {
-                mount = call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId);             // GET_MOUNT_OWNED_BY_PLAYER
-            }
-
-            int has_horse = (mount && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)mount)) ? 1 : 0;
+            const int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);
+            int mount = 0;
+            const char* horse_source = "unavailable";
+            const auto choose_horse = [&](int candidate, const char* source) {
+                if (!mount && candidate > 0 &&
+                    call_int_1(0xD42BD6EB2E0F1677ULL, static_cast<UINT64>(candidate)) == 1) {
+                    mount = candidate;
+                    horse_source = source;
+                }
+            };
+            if (on_mount == 1)
+                choose_horse(call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed), "ridden");
+            if (!mount)
+                choose_horse(call_int_1(0x46FA0AE18F4C7FA9ULL, (UINT64)playerId), "active");
+            if (!mount)
+                choose_horse(call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId), "owned");
+            if (!mount)
+                choose_horse(call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed), "last_ridden");
+            const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
             int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
             uint32_t h_model = 0;
+            char horse_stamina[32] = "null";
+            const char* horse_breed = "null";
+            const char* horse_coat = "null";
             if (has_horse) {
                 call_vec3_3(0xA86D5F069399F44DULL, (UINT64)mount, 1, 1, &hx, &hy, &hz);
                 float dx = px - hx, dy = py - hy, dz = pz - hz;
@@ -1106,6 +1117,27 @@ static void TickTelemetryOnce() {
                 h_stamina_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 1);
                 h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
+                fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
+                fn_nativePush64(static_cast<UINT64>(mount));
+                if (const auto* raw = fn_nativeCall()) {
+                    const uint32_t bits = static_cast<uint32_t>(raw[0]);
+                    float stamina = 0.0f;
+                    memcpy(&stamina, &bits, sizeof(stamina));
+                    if (stamina >= 0.0f && stamina <= 1.0f)
+                        snprintf(horse_stamina, sizeof(horse_stamina), "%.4f", stamina);
+                }
+                switch (h_model) {
+                case static_cast<uint32_t>(-2026265047):
+                    horse_breed = "\"Ardennes\""; horse_coat = "\"Iron Grey Roan\""; break;
+                case static_cast<uint32_t>(-1999198818):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"Black\""; break;
+                case static_cast<uint32_t>(-925223936):
+                    horse_breed = "\"Arabian\""; horse_coat = "\"White\""; break;
+                case 446670976u:
+                    horse_breed = "\"Tennessee Walker\""; horse_coat = "\"Mahogany Bay\""; break;
+                case 802784330u:
+                    horse_breed = "\"Shire\""; horse_coat = "\"Raven Black\""; break;
+                }
             }
 
             // Active weapon
@@ -1204,6 +1236,12 @@ static void TickTelemetryOnce() {
                 "  },\n"
                 "  \"horse\": {\n"
                 "    \"active\": %s,\n"
+
+                "    \"selection\": \"%s\",\n"
+                "    \"custom_name\": null,\n"
+                "    \"breed\": %s,\n"
+                "    \"coat\": %s,\n"
+                "    \"stamina_fraction\": %s,\n"
                 "    \"on_mount\": %s,\n"
                 "    \"model_hash\": \"0x%08X\",\n"
                 "    \"coords\": {\"x\": %.2f, \"y\": %.2f, \"z\": %.2f},\n"
@@ -1242,6 +1280,7 @@ static void TickTelemetryOnce() {
                 arrows_json,
                 inv_json,
                 has_horse ? "true" : "false",
+                horse_source, horse_breed, horse_coat, horse_stamina,
                 on_mount ? "true" : "false",
                 h_model,
                 hx, hy, hz,
