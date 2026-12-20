@@ -53,3 +53,12 @@ captures/
 temp/
 *.png
 !assets/*.png
+
+# Local runtime history (never commit databases or exports)
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+snapshot-exports/

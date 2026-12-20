@@ -165,6 +165,53 @@ require explicit tunnel placement; no firewall opening is required.
 4. Verify that the removed tools are no longer exposed; if rolling back to an
    earlier build, repeat the Story Mode-only checks with matching files.
 
+## Optional local snapshot history
+
+Runtime history is **off by default**. Set both environment variables before
+starting the Python bridge, with an existing private local directory (outside
+the repository and not shared/synced). For example, in PowerShell:
+
+\`\`\`powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\\RDR2-MCP" | Out-Null
+$env:RDR2_RECORD_SNAPSHOTS = "1"
+$env:RDR2_SNAPSHOT_DB = "$env:LOCALAPPDATA\\RDR2-MCP\\history.sqlite3"
+\`\`\`
+
+The bridge records distinct fresh, authenticated, PID-matched Story Mode
+snapshots on tool calls, not on a separate polling loop. The latest 2,000
+records or seven days (whichever is less) are retained; expired rows are removed
+on writes or explicit prune. Failed/unverified/stale telemetry is not recorded.
+The store is optional, best-effort, and never supplies live tools. No network
+services or new MCP tools are used for history. Runtime records are versioned
+SQLite; the satchel reference is versioned packaged JSON (other static catalogs
+remain in Python pending migration). FTS5 and RTree are optional; the feature
+probe reports availability, and snapshot storage uses ordinary SQLite indexes
+regardless. Future static searches can fall back to ordinary iteration.
+
+Run local offline commands from the repository/package root (no game needed):
+
+\`\`\`powershell
+python mcp_server/snapshot_cli.py features
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" export --format jsonl
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" replay 1
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" diff 1 2
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" import-fixture diagnostic.json
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" prune
+\`\`\`
+
+\`import-fixture\` imports a locally saved diagnostic JSON object such as a #49
+response, deduplicates sanitized content, and labels it diagnostic/historical.
+It does not authenticate the fixture or feed it back to live telemetry. Export
+supports JSON arrays and JSONL; record IDs identify entries for replay and
+structural diff. All replay/export records are explicitly historical. Secret-like
+keys, configured bridge tokens, Bearer values and token-shaped 64-hex strings
+are redacted before storing, but game data may still be personal: inspect exports
+before sharing. Retention removes rows, not necessarily every physical copy of
+previous files/backups. Use a user-restricted directory (Windows inherited ACL),
+and delete the DB only after stopping the bridge to discard history. Removing
+\`RDR2_RECORD_SNAPSHOTS\` disables future recording but does not delete existing
+history; prune manually when no new writes occur.
+
 
 ## Opt-in native diagnostics
 
@@ -227,3 +274,48 @@ implementation):
 
 Actual game/UI alignment remains a live validation debt; passing offline
 tests does not prove the raw values track UI changes.
+
+## Read-only package diagnostics and capture metrics
+
+From a matching Windows package or source tree:
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server\deployment_cli.py verify-package .\rdr2-mcp-windows-x64.zip .\SHA256SUMS.txt
+```
+
+Use the **inner** ZIP from the extracted CI wrapper and the checksum from
+that same trusted CI run, not a checksum supplied independently by the ZIP.
+The verifier checks the supplied SHA-256 manifest and expected package members
+without extracting or executing them. Optional `--installed-asi` and
+`--installed-server` take the explicit ASI and `server.py` files and compare
+those bytes only; a mismatch exits nonzero. This neither proves publisher
+authenticity nor identifies what is currently loaded in the game process.
+It never installs, backs up, modifies, or restores anything. For a manual
+rollback, use the same known-good package for both components; see Roll back.
+
+To summarize previously recorded capture timing, pass a JSONL file from
+`snapshot_cli.py --db <private-db> export --kind telemetry --format jsonl` to
+`deployment_cli.py capture-metrics <private-jsonl>`. Only explicitly historical
+rows are considered. Results report median/max age at recording and observed
+capture intervals within each producer, excluding nonmonotonic samples and
+flagging clock reversals. On-demand samples are not a continuous performance
+trace, and these values cannot establish game FPS, HTTP RTT, or dropped frames.
+The command adds no sampling, writes no records, and prints no sample payloads.
+
+When both replay records contain the bounded horse attachment payload,
+`session_summary.py` compares only documented slots. Missing observations
+never mean an empty slot or item loss; the two samples could even show
+different active horses. `--warnings` can flag that a previously observed
+slot is not observed in the newer record; it does not infer loss or quantity.
+
+For an explicit reusable checkpoint, select an existing telemetry record ID
+and export its labeled summary-only copy to a file you choose:
+
+```powershell
+.\.venv\Scripts\python.exe mcp_server\snapshot_cli.py --db <private-db> checkpoint 12 --label "Start of run" > start.json
+```
+
+The checkpoint deliberately omits coordinates, inventory and unrelated raw
+sample data. Compare the file with a later replay record or another checkpoint
+using `session_summary.py`. The CLI reads existing history only and writes
+JSON to stdout; it neither marks a live sample nor changes the database.

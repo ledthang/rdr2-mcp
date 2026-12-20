@@ -127,8 +127,9 @@ def format_camp_upgrades(raw_camp: Dict[str, Any]) -> Dict[str, Any]:
     for key, meta in CAMP_UPGRADE_CATALOG.items():
         raw_entry = raw_camp.get(key, {})
         max_lvl = meta["max_level"]
-        level = int(raw_entry.get("level", 0))
-        level = max(0, min(level, max_lvl))
+        # The wire value is one-based. Ignore the redundant legacy level;
+        # it may be absent, clamped, or inconsistent with the raw observation.
+        level = raw_entry["raw"] - 1
         maxed = level >= max_lvl
 
         total_purchased += level
@@ -159,7 +160,12 @@ def format_camp_upgrades(raw_camp: Dict[str, Any]) -> Dict[str, Any]:
 
     lodging_lvl = formatted["lodging"]["level"]
     return {
-        "available": bool(raw_camp.get("available", True)),
+        "available": True,
+        "source": "experimental_story_mode_camp_globals",
+        "coverage": "ledger_upgrades_only",
+        "donations": None,
+        "pearson_crafting": None,
+        "cost_basis": "reference_prices",
         "total_upgrades_purchased": total_purchased,
         "total_upgrades_possible": total_possible,
         "percent_complete": round((total_purchased / total_possible) * 100.0, 1) if total_possible else 0.0,
