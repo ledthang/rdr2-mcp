@@ -18,7 +18,7 @@
 ## 🌟 Features
 
 * **⚡ Real-Time Player Telemetry (`rdr2_player_state`):** Live query of Arthur's world coordinates (`x, y, z`), heading, region/town & nearest landmark, health/stamina/dead-eye cores & ranks, cash balance, bounty & wanted level, active & owned weapons (including ammo & arrow counts), and consumables/herbs inventory.
-* **🏆 Live Challenge Tracking (`rdr2_challenges`):** Tracks all **9 Story Mode challenge categories (90 ranks total)** — Bandit, Explorer, Gambler, Herbalist, Horseman, Master Hunter, Sharpshooter, Survivalist, and Weapons Expert — with completed ranks, active rank objective, live integer progress counters, and multi-subgoal breakdowns.
+* **🏆 Live Challenge Tracking (`rdr2_challenges`):** Tracks all **9 Story Mode challenge categories (90 ranks total)** — Bandit, Explorer, Gambler, Herbalist, Horseman, Master Hunter, Sharpshooter, Survivalist, and Weapons Expert — with observed completed ranks and active rank objectives/targets. Numerical objective counters and goal completion are unavailable until a reliable read-only native is verified; see [challenge telemetry evidence](docs/challenge-telemetry.md).
 * **🏕️ Live Camp Upgrades Tracking (`rdr2_camp_upgrades`):** Experimental tracking of **8 Camp Ledger upgrades** (Lodging / Fast Travel Map, Provisions, Medicine, Munitions, Leather Working Tools, Horse Station, Chicken Coop, Camp Boat) with current tier, unlock flags, next tier price, and remaining total cost.
 * **📿 Live Trinkets & Talismans Tracker (`rdr2_trinkets`):** Tracks all **25 Story Mode Trinkets & Talismans**, active passive bonuses, missing items with sources, and **9 rare Talisman crafting ingredients** (Silver Chain Bracelet, Quartz Chunk, Abalone Shell Fragment, Cobalt Petrified Wood, etc.) currently in Arthur's satchel.
 * **🐴 Horse Tracking (`rdr2_horse_state`):** Monitor your active horse's spawn & mounted status, model hash, distance to Arthur, health/stamina cores & values, and bonding rank.
@@ -116,7 +116,7 @@ py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requi
 
 The default entry point is FastMCP over stdio for local use. The authenticated HTTP
 server defaults to the offline encyclopedia. On Windows, opt in to authenticated
-read-only Story Mode telemetry using `--live-http`. GPS is disabled over HTTP by default; explicitly enable it with `--http-waypoints` alongside `--live-http`.
+read-only Story Mode telemetry using `--live-http`. GPS is disabled over HTTP by default; explicitly enable it with `--http-waypoints` alongside `--live-http`. Optional native debugging is separately gated by `RDR2_ENABLE_DIAGNOSTICS=1` in the game process and `--http-diagnostics` on the authenticated live MCP server. See the [diagnostic runbook](docs/RUNBOOK.md#opt-in-native-diagnostics).
 Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http`.
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client

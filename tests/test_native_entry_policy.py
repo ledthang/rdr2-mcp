@@ -24,3 +24,14 @@ class TestNativeEntryPolicy(unittest.TestCase):
                 self.assertNotIn(name, entry)
         self.assertIn("if (!reserved && fn_scriptUnregister", entry)
         self.assertNotIn("g_listen_sock", code)
+
+    def test_callback_drains_workers_without_blocking_game_thread(self):
+        code = SOURCE.read_text(encoding="utf-8")
+        drain = code.split("static void DrainWorkers(", 1)[1].split("static void ScriptMain()", 1)[0]
+        self.assertIn("WaitForSingleObject(worker, 0)", drain)
+        self.assertIn("fn_scriptWait(25)", drain)
+        self.assertIn("GetTickCount64() >= deadline", drain)
+        self.assertNotIn("TerminateThread", code)
+        callback = code.split("static void ScriptMain()", 1)[1].split("static bool ResolveScriptHook()", 1)[0]
+        self.assertIn("GET_MODULE_HANDLE_EX_FLAG_PIN", callback)
+        self.assertIn("DrainWorkers(worker, waypoint_worker)", callback)

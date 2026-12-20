@@ -9,13 +9,16 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <winver.h>
 #include <atomic>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include "bridge_http.h"
+#include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
 #include "waypoint_wire.h"
@@ -55,6 +58,7 @@ static std::atomic<bool> g_running{true};
 static volatile LONG    g_inTick = 0;
 static std::atomic<bool> g_server_started{false};
 static std::atomic<bool> g_http_ready{false};
+static std::atomic<bool> g_waypoint_ready{false};
 
 struct SnapshotLock {
     SRWLOCK value = SRWLOCK_INIT;
@@ -64,6 +68,12 @@ struct SnapshotLock {
 
 static constexpr size_t SNAPSHOT_CAPACITY = 16384;
 static SnapshotStore<SnapshotLock, SNAPSHOT_CAPACITY> g_snapshots;
+static SnapshotStore<SnapshotLock, diagnostics::capacity> g_diagnostic_snapshots;
+static std::atomic<bool> g_diagnostics_enabled{false};
+static unsigned g_game_file_version[4]{};
+static bool g_game_file_version_known = false;
+static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
+static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
 static int g_chal_refresh_ticks = 0;
 
@@ -577,48 +587,85 @@ static void BuildTrinketsJson(int inv_id, char* out_buf, size_t out_size) {
     snprintf(out_buf + pos, out_size - pos, "}}");
 }
 
-static void BuildChallengesJson(char* out_buf, size_t out_size) {
-    int pos = snprintf(out_buf, out_size, "{");
-    size_t cat_count = sizeof(CHALLENGE_CATEGORIES) / sizeof(CHALLENGE_CATEGORIES[0]);
-    size_t goal_count = sizeof(CHALLENGE_GOALS) / sizeof(CHALLENGE_GOALS[0]);
+// Unlike the generic native helpers, a missing return is NOT a zero challenge count.
+static bool ReadChallengeInt(UINT64 hash, uint32_t root, const uint32_t* goal, int& value) {
+    fn_nativeInit(hash);
+    fn_nativePush64(root);
+    if (goal) fn_nativePush64(*goal);
+    UINT64* result = fn_nativeCall();
+    if (!result) return false;
+    value = static_cast<int>(result[0]);
+    return true;
+}
 
-    for (size_t c = 0; c < cat_count && pos < (int)out_size - 256; ++c) {
+static bool AppendChallengeJson(char* out, size_t capacity, size_t& pos,
+                                const char* format, ...) {
+    if (pos >= capacity) return false;
+    va_list args;
+    va_start(args, format);
+    const int written = vsnprintf(out + pos, capacity - pos, format, args);
+    va_end(args);
+    if (written < 0 || static_cast<size_t>(written) >= capacity - pos) return false;
+    pos += static_cast<size_t>(written);
+    return true;
+}
+
+// STATS::CHAL_ACHIEVEMENT_* has not been established as a reader for Story Mode
+// challenge objectives. The Horseman I live repro returned a false zero. Do not
+// turn that result (or an inactive goal) into a count or completion flag.
+static bool TryBuildChallengesJson(char* out_buf, size_t out_size) {
+    size_t pos = 0;
+    const size_t cat_count = sizeof(CHALLENGE_CATEGORIES) / sizeof(CHALLENGE_CATEGORIES[0]);
+    const size_t goal_count = sizeof(CHALLENGE_GOALS) / sizeof(CHALLENGE_GOALS[0]);
+    if (!AppendChallengeJson(out_buf, out_size, pos, "{")) return false;
+
+    for (size_t c = 0; c < cat_count; ++c) {
         uint32_t chal_hash = joaat(CHALLENGE_CATEGORIES[c].root_id);
-        int completed = call_int_1(0x58CB53DB63F84DE9ULL, (UINT64)chal_hash); // STATS::CHAL_GET_NUM_RANKS_COMPLETED
-        int max_ranks = call_int_1(0x58CB53DB63F84DEAULL, (UINT64)chal_hash); // STATS::CHAL_GET_MAX_RANKS
-        if (max_ranks <= 0) max_ranks = 10;
-        if (completed < 0) completed = 0;
-        if (completed > max_ranks) completed = max_ranks;
-        int active_rank = (completed < max_ranks) ? (completed + 1) : 0;
+        int completed = -1, max_ranks = -1;
+        const bool completed_ok = ReadChallengeInt(0x58CB53DB63F84DE9ULL, chal_hash, nullptr, completed);
+        const bool max_ok = ReadChallengeInt(0x58CB53DB63F84DEAULL, chal_hash, nullptr, max_ranks);
+        // The catalog has exactly ten ranks per Story Mode category. Reject
+        // missing, out-of-range or inconsistent reads instead of clamping.
+        const bool rank_ok = completed_ok && max_ok && max_ranks == 10 &&
+                             completed >= 0 && completed <= max_ranks;
+        const char* comma = c == 0 ? "" : ",";
+        const char* key = CHALLENGE_CATEGORIES[c].key;
+        if (!rank_ok) {
+            if (!AppendChallengeJson(out_buf, out_size, pos,
+                    "%s\"%s\":{\"rank_state\":\"unavailable\",\"ranks_completed\":null,"
+                    "\"max_ranks\":null,\"active_rank\":null,\"goals\":[]}", comma, key)) return false;
+            continue;
+        }
+        const int active_rank = completed < max_ranks ? completed + 1 : 0;
+        if (!AppendChallengeJson(out_buf, out_size, pos,
+                "%s\"%s\":{\"rank_state\":\"observed\",\"ranks_completed\":%d,"
+                "\"max_ranks\":%d,\"active_rank\":%d,\"goals\":[",
+                comma, key, completed, max_ranks, active_rank)) return false;
 
-        pos += snprintf(out_buf + pos, out_size - pos,
-                        "%s\"%s\":{\"ranks_completed\":%d,\"max_ranks\":%d,\"active_rank\":%d,\"goals\":[",
-                        c == 0 ? "" : ",",
-                        CHALLENGE_CATEGORIES[c].key,
-                        completed, max_ranks, active_rank);
-
+        bool first = true;
         if (active_rank > 0) {
-            int first_g = 1;
-            for (size_t g = 0; g < goal_count && pos < (int)out_size - 160; ++g) {
-                if (CHALLENGE_GOALS[g].cat_idx == c && CHALLENGE_GOALS[g].rank == active_rank) {
-                    uint32_t goal_hash = joaat(CHALLENGE_GOALS[g].goal_id);
-                    int prog = call_int_2(0x808712E428F697B8ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_ACHIEVEMENT_GET_PROGRESS_INT
-                    int is_comp = call_int_2(0x77B97A827739D434ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_ACHIEVEMENT_IS_COMPLETE
-                    int is_act = call_int_2(0x04DAC3929796EB87ULL, (UINT64)chal_hash, (UINT64)goal_hash); // CHAL_IS_GOAL_ACTIVE
-                    pos += snprintf(out_buf + pos, out_size - pos,
-                                    "%s{\"id\":\"%s\",\"progress\":%d,\"complete\":%s,\"active\":%s}",
-                                    first_g ? "" : ",",
-                                    CHALLENGE_GOALS[g].goal_id,
-                                    prog,
-                                    is_comp ? "true" : "false",
-                                    is_act ? "true" : "false");
-                    first_g = 0;
-                }
+            for (size_t g = 0; g < goal_count; ++g) {
+                if (CHALLENGE_GOALS[g].cat_idx != c || CHALLENGE_GOALS[g].rank != active_rank) continue;
+                uint32_t goal_hash = joaat(CHALLENGE_GOALS[g].goal_id);
+                int active = -1;
+                const bool active_ok = ReadChallengeInt(0x04DAC3929796EB87ULL, chal_hash, &goal_hash, active);
+                const char* active_json = !active_ok || (active != 0 && active != 1)
+                    ? "null" : (active == 1 ? "true" : "false");
+                if (!AppendChallengeJson(out_buf, out_size, pos,
+                    "%s{\"id\":\"%s\",\"progress_state\":\"unavailable\",\"progress\":null,"
+                    "\"complete\":null,\"active\":%s}",
+                    first ? "" : ",", CHALLENGE_GOALS[g].goal_id, active_json)) return false;
+                first = false;
             }
         }
-        pos += snprintf(out_buf + pos, out_size - pos, "]}");
+        if (!AppendChallengeJson(out_buf, out_size, pos, "]}")) return false;
     }
-    snprintf(out_buf + pos, out_size - pos, "}");
+    return AppendChallengeJson(out_buf, out_size, pos, "}");
+}
+
+static void BuildChallengesJson(char* out_buf, size_t out_size) {
+    if (!TryBuildChallengesJson(out_buf, out_size))
+        snprintf(out_buf, out_size, "{}"); // Never publish a truncated category/goal object.
 }
 
 static const char* LookupWeaponName(uint32_t hash) {
@@ -670,7 +717,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
         used += n;
         const std::string_view view(request, used);
         if (view.find("\r\n\r\n") != view.npos) {
-            status = bridge_http::authorize(view, host, token);
+            status = bridge_http::authorize(view, host, token, g_diagnostics_enabled.load());
             break;
         }
     }
@@ -680,12 +727,17 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
     switch (status) {
     case 200: {
         reason = "OK";
-        const auto snapshot = g_snapshots.read();
-        snprintf(body, sizeof(body),
-            "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
-            "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
-            static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
-            snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
+        const auto format = [&](const auto& snapshot) {
+            snprintf(body, sizeof(body),
+                "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+                "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
+                static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
+                snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
+        };
+        if (std::string_view(request, used).find("GET /diagnostics HTTP/1.1\r\n") == 0)
+            format(g_diagnostic_snapshots.read());
+        else
+            format(g_snapshots.read());
         break;
     }
     case 403: reason = "Forbidden"; break;
@@ -773,12 +825,13 @@ static DWORD WINAPI WaypointServerThread(LPVOID) {
     const int exclusive = 1;
     if (setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
                    reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) != 0 ||
-        bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
-        listen(sock, 4) != 0 || !SetNonblocking(sock, true)) {
+        !g_running || bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+        !g_running || listen(sock, 4) != 0 || !SetNonblocking(sock, true)) {
         closesocket(sock);
         WSACleanup();
         return 1;
     }
+    g_waypoint_ready.store(true);
     while (g_running) {
         fd_set ready;
         FD_ZERO(&ready);
@@ -794,12 +847,16 @@ static DWORD WINAPI WaypointServerThread(LPVOID) {
             }
         }
     }
+    g_waypoint_ready.store(false);
     closesocket(sock);
     WSACleanup();
     return 0;
 }
 
-static void StartWaypointServer() {
+// ScriptMain owns the returned handle; GPS startup failure is optional and
+// must not prevent read-only telemetry from running.
+static HANDLE StartWaypointServer() {
+    if (!g_running) return nullptr;
     char flag[2]{};
     char bridge_token[65]{};
     char http_token[65]{};
@@ -807,16 +864,16 @@ static void StartWaypointServer() {
         GetEnvironmentVariableA("RDR2_WAYPOINT_TOKEN", g_waypoint_token, sizeof(g_waypoint_token)) != 64 ||
         !bridge_http::valid_token(g_waypoint_token) ||
         GetEnvironmentVariableA("RDR2_BRIDGE_TOKEN", bridge_token, sizeof(bridge_token)) != 64 ||
-        !bridge_http::valid_token(bridge_token) || !strcmp(g_waypoint_token, bridge_token)) return;
+        !bridge_http::valid_token(bridge_token) || !strcmp(g_waypoint_token, bridge_token)) return nullptr;
     if (GetEnvironmentVariableA("RDR2_MCP_HTTP_TOKEN", http_token, sizeof(http_token)) == 64 &&
-        !strcmp(g_waypoint_token, http_token)) return;
+        !strcmp(g_waypoint_token, http_token)) return nullptr;
     if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&g_waypoint_epoch),
                         sizeof(g_waypoint_epoch), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0 ||
-        !g_waypoint_epoch) return;
+        !g_waypoint_epoch || !g_running) return nullptr;
     g_waypoints.emplace(true);
     const HANDLE worker = CreateThread(nullptr, 0, WaypointServerThread, nullptr, 0, nullptr);
-    if (worker) CloseHandle(worker);
-    else g_waypoints.reset();
+    if (!worker) g_waypoints.reset();
+    return worker;
 }
 
 static DWORD RunHttpServer() {
@@ -848,13 +905,13 @@ static DWORD RunHttpServer() {
     server_addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     server_addr.sin_port = htons(SERVER_PORT);
 
-    if (bind(listen_sock, (sockaddr*)&server_addr, sizeof(server_addr)) == SOCKET_ERROR) {
+    if (!g_running || bind(listen_sock, (sockaddr*)&server_addr, sizeof(server_addr)) == SOCKET_ERROR) {
         closesocket(listen_sock);
         WSACleanup();
         return 1;
     }
 
-    if (listen(listen_sock, 8) == SOCKET_ERROR || !SetNonblocking(listen_sock, true)) {
+    if (!g_running || listen(listen_sock, 8) == SOCKET_ERROR || !SetNonblocking(listen_sock, true)) {
         closesocket(listen_sock);
         WSACleanup();
         return 1;
@@ -910,9 +967,62 @@ static bool AllowStorySample(UINT64 player) {
     return allow_story_sample(active, in_session, network_game, playing);
 }
 
+// Read executable version metadata once, not memory offsets or filenames in the response.
+static void ResolveGameFileVersion() {
+    wchar_t path[MAX_PATH]{};
+    const DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    DWORD ignored = 0;
+    const DWORD size = GetFileVersionInfoSizeW(path, &ignored);
+    static unsigned char data[64 * 1024];
+    if (!size || size > sizeof(data)) return;
+    if (!GetFileVersionInfoW(path, 0, size, data)) return;
+    void* value = nullptr;
+    UINT value_size = 0;
+    if (!VerQueryValueW(data, L"\\", &value, &value_size) ||
+        !value || value_size < sizeof(VS_FIXEDFILEINFO)) return;
+    const auto* version = static_cast<const VS_FIXEDFILEINFO*>(value);
+    if (version->dwSignature != 0xFEEF04BD) return;
+    g_game_file_version[0] = HIWORD(version->dwFileVersionMS);
+    g_game_file_version[1] = LOWORD(version->dwFileVersionMS);
+    g_game_file_version[2] = HIWORD(version->dwFileVersionLS);
+    g_game_file_version[3] = LOWORD(version->dwFileVersionLS);
+    g_game_file_version_known = true;
+}
+
+static void PublishDiagnosticSnapshot(const char* payload) {
+    const auto stamp = CaptureFileTime();
+    g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
+}
+
+static void SampleDiagnostics(UINT64 player, uint32_t ped) {
+    if (!g_diagnostics_enabled) return;
+    const auto now = GetTickCount64();
+    if (g_last_diagnostic_sample && now - g_last_diagnostic_sample < diagnostics::interval_ms) return;
+    g_last_diagnostic_sample = now;
+    const auto invoke = [now](UINT64 hash, const UINT64* args, size_t count) {
+        const auto start = GetTickCount64();
+        if (start - now >= diagnostics::work_budget_ms) return diagnostics::Result{};
+        fn_nativeInit(hash);
+        for (size_t i = 0; i < count; ++i) fn_nativePush64(args[i]);
+        const auto* result = fn_nativeCall();
+        // Capture only the typed 32-bit return slot, never pointers or unrelated memory.
+        return diagnostics::Result{result != nullptr, result ? static_cast<uint32_t>(result[0]) : 0,
+                                   GetTickCount64() - start};
+    };
+    char payload[diagnostics::capacity];
+    const bool built = diagnostics::build(payload, sizeof(payload),
+        g_game_file_version_known ? g_game_file_version : nullptr, ped, invoke);
+    PublishDiagnosticSnapshot(built && AllowStorySample(player) ? payload : "null");
+}
+
 static void PublishStorySnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
-    g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, stamp);
+    if (!g_story_generation) g_story_generation = stamp;
+    g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
+    if (g_diagnostics_enabled && !strcmp(payload, "null")) {
+        PublishDiagnosticSnapshot("null");
+    }
 }
 
 static void TickTelemetryOnce() {
@@ -1046,7 +1156,7 @@ static void TickTelemetryOnce() {
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
             // Challenges, Camp Upgrades & Trinkets (refreshed every ~1s = 5 ticks)
-            static char challenges_json[4096] = "{}";
+            static char challenges_json[8192] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
             static int cached_inv_id = -1;
@@ -1144,7 +1254,9 @@ static void TickTelemetryOnce() {
             );
     }
 
-    PublishStorySnapshot(AllowStorySample(static_cast<UINT64>(playerId)) ? local_buf : "null");
+    const bool story = AllowStorySample(static_cast<UINT64>(playerId));
+    PublishStorySnapshot(story ? local_buf : "null");
+    if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }
@@ -1152,6 +1264,7 @@ static void TickTelemetryOnce() {
 // The historical "waypoint" is a custom GPS multi-route, not the
 // player's normal red map pin. Never clear the player's own waypoint.
 static bool DispatchWaypoint(waypoint::Point point) {
+    if (!g_running || !g_waypoint_ready) return false;
     fn_nativeInit(0x9E0AB9AAEE87CE28ULL); // MAP::CLEAR_GPS_MULTI_ROUTE
     fn_nativeCall();
     fn_nativeInit(0x3D3D15AF7BCAAF83ULL); // MAP::START_GPS_MULTI_ROUTE
@@ -1172,7 +1285,7 @@ static bool DispatchWaypoint(waypoint::Point point) {
 }
 
 static bool VerifyWaypointStory() {
-    if (!g_running ||
+    if (!g_running || !g_waypoint_ready ||
         ReadModeBool(0x535384D6067BA42EULL) != NativeBool::No || // HUD::IS_PAUSE_MENU_ACTIVE
         ReadModeBool(0x71D4BF5890659B0CULL) != NativeBool::No)    // DLC::GET_IS_LOADING_SCREEN_ACTIVE
         return false;
@@ -1193,6 +1306,34 @@ extern "C" __declspec(dllexport) void Rdr2McpRequestStop() {
     g_running.store(false);
 }
 
+// Never wait on a worker under the loader lock or block the game thread.
+// Retain worker handles until the callback drains them. Winsock I/O already
+// has finite per-request deadlines. The overall drain budget is independent
+// of either worker's outcome; a scheduling/OS stall cannot force termination.
+static void DrainWorkers(HANDLE http_worker, HANDLE waypoint_worker) {
+    const ULONGLONG deadline = GetTickCount64() + 1500;
+    HANDLE workers[] = {http_worker, waypoint_worker};
+    while (true) {
+        bool pending = false;
+        for (HANDLE& worker : workers) {
+            if (!worker) continue;
+            if (WaitForSingleObject(worker, 0) == WAIT_TIMEOUT) {
+                pending = true;
+            } else {
+                CloseHandle(worker);
+                worker = nullptr;
+            }
+        }
+        if (!pending || GetTickCount64() >= deadline) break;
+        fn_scriptWait(25);
+    }
+    // Even if the budget is exhausted, the module and shared state stay alive
+    // until process exit. Closing thread handles does not terminate workers.
+    for (HANDLE worker : workers) {
+        if (worker) CloseHandle(worker);
+    }
+}
+
 static void ScriptMain() {
     // The supported callback is invoked outside DLL attach. The plugin is
     // process-lifetime once activated; ScriptHook has no pre-unload drain hook.
@@ -1204,24 +1345,35 @@ static void ScriptMain() {
         Rdr2McpRequestStop();
         return;
     }
+    char diagnostics_flag[2]{};
+    g_diagnostics_enabled = GetEnvironmentVariableA("RDR2_ENABLE_DIAGNOSTICS", diagnostics_flag,
+        sizeof(diagnostics_flag)) == 1 && diagnostics_flag[0] == '1';
+    if (g_diagnostics_enabled) ResolveGameFileVersion();
     const HANDLE worker = CreateThread(nullptr, 0, HttpServerThread, nullptr, 0, nullptr);
     if (!worker) {
         Rdr2McpRequestStop();
         return;
     }
-    CloseHandle(worker);
+    HANDLE waypoint_worker = nullptr;
     bool initialized = false;
+    const ULONGLONG startup_deadline = GetTickCount64() + 5000;
     while (g_running) {
         if (g_http_ready) {
             if (!initialized) {
-                StartWaypointServer();
+                waypoint_worker = StartWaypointServer();
                 initialized = true;
             }
-            if (g_waypoints) g_waypoints->tick(GetTickCount64(), VerifyWaypointStory, DispatchWaypoint);
-            TickTelemetryOnce();
+            if (g_running && g_waypoint_ready && g_waypoints)
+                g_waypoints->tick(GetTickCount64(), VerifyWaypointStory, DispatchWaypoint);
+            if (g_running) TickTelemetryOnce();
+        } else if (!initialized && GetTickCount64() >= startup_deadline) {
+            Rdr2McpRequestStop();
+            break;
         }
-        fn_scriptWait(200);
+        if (g_running) fn_scriptWait(200);
     }
+    Rdr2McpRequestStop();
+    DrainWorkers(worker, waypoint_worker);
 }
 
 static bool ResolveScriptHook() {

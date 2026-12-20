@@ -1,0 +1,557 @@
+{
+  "schema_version": 1,
+  "dataset_id": "legacy-v1",
+  "source": {
+    "repository": "ledthang/rdr2-mcp",
+    "revision": "b63534622f4ca712d4ca15f7bd31a5651190beee",
+    "path": "mcp_server/bridge.py",
+    "license": "MIT",
+    "note": "Legacy location estimates, not independently verified; source Z omitted."
+  },
+  "locations": [
+    {
+      "id": "horseshoe overlook",
+      "name": "Horseshoe Overlook",
+      "category": "camp",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": -100.0,
+        "y": -40.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "horseshoe overlook"
+    },
+    {
+      "id": "calibans seat",
+      "name": "Caliban's Seat",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": -175.0,
+        "y": 360.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "calibans seat"
+    },
+    {
+      "id": "cotorra springs",
+      "name": "Cotorra Springs",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Grizzlies East",
+      "coordinates": {
+        "x": 240.46,
+        "y": 1968.31,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "cotorra springs"
+    },
+    {
+      "id": "ocreaghs run island",
+      "name": "O'Creagh's Run Island",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Grizzlies East",
+      "coordinates": {
+        "x": 1822.5,
+        "y": 1690.4,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "ocreaghs run island"
+    },
+    {
+      "id": "cairn lake cabin",
+      "name": "Cairn Lake Cabin",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Grizzlies West",
+      "coordinates": {
+        "x": -1329.0,
+        "y": 2407.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "cairn lake cabin"
+    },
+    {
+      "id": "face rock",
+      "name": "Face Rock",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1075.0,
+        "y": -655.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "face rock"
+    },
+    {
+      "id": "valentine",
+      "name": "Valentine",
+      "category": "town",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": -180.0,
+        "y": 600.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "valentine"
+    },
+    {
+      "id": "limpany",
+      "name": "Limpany",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": -350.0,
+        "y": -220.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "limpany"
+    },
+    {
+      "id": "emerald ranch",
+      "name": "Emerald Ranch",
+      "category": "town",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": 1200.0,
+        "y": 250.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "emerald ranch"
+    },
+    {
+      "id": "emerald ranch fence",
+      "name": "Emerald Ranch Fence",
+      "category": "fence",
+      "chapter_min": 2,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "The Heartlands",
+      "coordinates": {
+        "x": 1417.82,
+        "y": 268.03,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "emerald ranch fence"
+    },
+    {
+      "id": "lake isabella",
+      "name": "Lake Isabella",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Grizzlies West",
+      "coordinates": {
+        "x": -1400.0,
+        "y": 1400.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "lake isabella"
+    },
+    {
+      "id": "strawberry",
+      "name": "Strawberry",
+      "category": "town",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Big Valley",
+      "coordinates": {
+        "x": -1750.0,
+        "y": -400.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "strawberry"
+    },
+    {
+      "id": "rhodes",
+      "name": "Rhodes",
+      "category": "town",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1250.0,
+        "y": -1300.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "rhodes"
+    },
+    {
+      "id": "rhodes fence",
+      "name": "Rhodes Fence",
+      "category": "fence",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1322.8,
+        "y": -1142.75,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "rhodes fence"
+    },
+    {
+      "id": "rhodes gunsmith",
+      "name": "Rhodes Gunsmith",
+      "category": "gunsmith",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1328.0,
+        "y": -1322.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "rhodes gunsmith"
+    },
+    {
+      "id": "legendary fox",
+      "name": "Legendary Fox Area",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1345.0,
+        "y": -1035.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "legendary fox"
+    },
+    {
+      "id": "bolger glade",
+      "name": "Bolger Glade",
+      "category": "landmark",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1365.0,
+        "y": -1870.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "bolger glade"
+    },
+    {
+      "id": "old harry fen panther",
+      "name": "Old Harry Fen Panther Woods",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [
+        "panther"
+      ],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 1418.0,
+        "y": -2135.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "old harry fen panther"
+    },
+    {
+      "id": "iguana island",
+      "name": "Iguana Island Crossing",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Scarlett Meadows",
+      "coordinates": {
+        "x": 685.0,
+        "y": -1260.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "iguana island"
+    },
+    {
+      "id": "saint denis",
+      "name": "Saint Denis",
+      "category": "town",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Bayou Nwa",
+      "coordinates": {
+        "x": 2500.0,
+        "y": -1200.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "saint denis"
+    },
+    {
+      "id": "saint denis fence",
+      "name": "Saint Denis Fence",
+      "category": "fence",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Bayou Nwa",
+      "coordinates": {
+        "x": 2849.29,
+        "y": -1203.05,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "saint denis fence"
+    },
+    {
+      "id": "saint denis trapper",
+      "name": "Saint Denis Trapper",
+      "category": "trapper",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Bayou Nwa",
+      "coordinates": {
+        "x": 2831.33,
+        "y": -1227.62,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "saint denis trapper"
+    },
+    {
+      "id": "van horn fence",
+      "name": "Van Horn Fence",
+      "category": "fence",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Roanoke Ridge",
+      "coordinates": {
+        "x": 2983.45,
+        "y": 430.15,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "van horn fence"
+    },
+    {
+      "id": "big valley trapper",
+      "name": "Big Valley Trapper",
+      "category": "trapper",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Big Valley",
+      "coordinates": {
+        "x": -2838.72,
+        "y": 130.93,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "big valley trapper"
+    },
+    {
+      "id": "big valley cougar",
+      "name": "Big Valley Cougar Area",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Big Valley",
+      "coordinates": {
+        "x": -2750.0,
+        "y": -50.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "big valley cougar"
+    },
+    {
+      "id": "lake owanjila",
+      "name": "Lake Owanjila",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [
+        "beaver"
+      ],
+      "region": "Big Valley",
+      "coordinates": {
+        "x": -2615.0,
+        "y": -385.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "lake owanjila"
+    },
+    {
+      "id": "riggs station trapper",
+      "name": "Riggs Station Trapper",
+      "category": "trapper",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Big Valley",
+      "coordinates": {
+        "x": -1003.0,
+        "y": -547.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "riggs station trapper"
+    },
+    {
+      "id": "roanoke ridge trapper",
+      "name": "Roanoke Ridge Trapper",
+      "category": "trapper",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Roanoke Ridge",
+      "coordinates": {
+        "x": 2340.0,
+        "y": 1580.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "roanoke ridge trapper"
+    },
+    {
+      "id": "annesburg cougar",
+      "name": "Annesburg North Cougar Area",
+      "category": "hunting_area",
+      "chapter_min": 2,
+      "spoiler_sensitive": true,
+      "semantics": "area",
+      "aliases": [],
+      "region": "Roanoke Ridge",
+      "coordinates": {
+        "x": 2880.0,
+        "y": 1620.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "annesburg cougar"
+    },
+    {
+      "id": "tall trees trapper",
+      "name": "Tall Trees Trapper",
+      "category": "trapper",
+      "chapter_min": null,
+      "spoiler_sensitive": false,
+      "semantics": "point",
+      "aliases": [],
+      "region": "Tall Trees",
+      "coordinates": {
+        "x": -1990.0,
+        "y": -1860.0,
+        "z": null
+      },
+      "uncertainty_m": null,
+      "coordinate_state": "legacy_unverified",
+      "source_marker_id": "tall trees trapper"
+    }
+  ]
+}

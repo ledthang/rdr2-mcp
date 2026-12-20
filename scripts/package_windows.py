@@ -15,7 +15,7 @@ def package(root: Path, asi: Path, out: Path) -> Path:
     files = {asi.name: asi, **{name: root / name for name in ("README.md", "LICENSE", "docs/RUNBOOK.md")}}
     server = root / "mcp_server"
     for path in server.iterdir():
-        if path.is_file() and (path.suffix == ".py" or path.name == "requirements.txt"):
+        if path.is_file() and (path.suffix == ".py" or path.name in ("requirements.txt", "locations.json")):
             files[f"mcp_server/{path.name}"] = path
     # Ship only reviewed, versioned static datasets, not arbitrary JSON/runtime files.
     dataset = "mcp_server/data/satchels.v1.json"

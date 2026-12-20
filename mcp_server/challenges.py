@@ -224,80 +224,150 @@ SUBGOAL_LABELS: Dict[str, str] = {
 }
 
 
+GOAL_PREFIXES = {
+    "bandit": "BAND",
+    "explorer": "EXPL",
+    "gambler": "GAMB",
+    "herbalist": "HERB",
+    "horseman": "HORSE",
+    "master_hunter": "HUNT",
+    "sharpshooter": "SHOT",
+    "survivalist": "SURV",
+    "weapons_expert": "WEAP",
+}
+
+
+def _observed_goal(goal: Dict[str, Any], rank_info: Dict[str, Any]) -> Dict[str, Any]:
+    """Do not promote old achievement getters or malformed values to live progress."""
+    gid = goal["id"]
+    approved = goal.get("progress_state") == "observed"
+    value = goal.get("progress")
+    progress = value if approved and type(value) is int and value >= 0 else None
+    complete = goal.get("complete")
+    active = goal.get("active")
+    return {
+        "id": gid,
+        "label": SUBGOAL_LABELS.get(gid, rank_info.get("objective", gid)),
+        "progress_state": "observed" if progress is not None else "unavailable",
+        "progress": progress,
+        "complete": complete if approved and type(complete) is bool else None,
+        "active": active if type(active) is bool else None,
+    }
+
+
 def format_challenges(
     raw_challenges: Dict[str, Any],
     category_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Enrich raw native challenge telemetry with human-readable objectives and summary stats."""
-    total_completed = 0
-    total_max = 0
+    """Enrich challenge telemetry, preserving the distinction between null and zero."""
+    observed_completed = 0
+    observed_categories = 0
+    total_max = sum(len(meta["ranks"]) for meta in CHALLENGE_CATALOG.values())
     categories_completed: List[str] = []
     formatted: Dict[str, Any] = {}
-
     cat_filter = (category_filter or "all").lower().strip()
 
     for key, meta in CHALLENGE_CATALOG.items():
-        raw = raw_challenges.get(key, {})
-        completed = int(raw.get("ranks_completed", 0))
-        max_ranks = int(raw.get("max_ranks", 10)) or 10
-        is_done = completed >= max_ranks
-        active_rank = None if is_done else (completed + 1)
-
-        total_completed += completed
-        total_max += max_ranks
-        if is_done:
-            categories_completed.append(meta["name"])
+        raw = raw_challenges.get(key)
+        raw = raw if isinstance(raw, dict) else {}
+        max_ranks = len(meta["ranks"])
+        completed = raw.get("ranks_completed")
+        active_value = raw.get("active_rank")
+        # Pre-fix ASIs silently clamped invalid/missing rank reads. Even if
+        # plausible, an old sample is not enough to establish observed ranks.
+        rank_ok = (
+            raw.get("rank_state") == "observed"
+            and type(raw.get("max_ranks")) is int
+            and raw["max_ranks"] == max_ranks
+            and type(completed) is int
+            and 0 <= completed <= max_ranks
+            and type(active_value) is int
+            and active_value == (completed + 1 if completed < max_ranks else 0)
+        )
+        if rank_ok:
+            is_done = completed == max_ranks
+            active_rank = None if is_done else active_value
+            observed_completed += completed
+            observed_categories += 1
+            if is_done:
+                categories_completed.append(meta["name"])
+        else:
+            completed = None
+            is_done = None
+            active_rank = None
 
         if cat_filter not in ("", "all") and cat_filter != key:
             continue
 
         rank_info = meta["ranks"].get(active_rank, {}) if active_rank else {}
         next_info = meta["ranks"].get(active_rank + 1, {}) if (active_rank and active_rank < max_ranks) else {}
-
-        raw_goals = raw.get("goals", [])
         goals_out = []
-        for g in raw_goals:
-            gid = g.get("id", "")
-            goals_out.append({
-                "id": gid,
-                "label": SUBGOAL_LABELS.get(gid, rank_info.get("objective", gid)),
-                "progress": int(g.get("progress", 0)),
-                "complete": bool(g.get("complete", False)),
-                "active": bool(g.get("active", False)),
-            })
+        raw_goals = raw.get("goals")
+        if active_rank and isinstance(raw_goals, list):
+            prefix = f"ACW_{GOAL_PREFIXES[key]}_RANK_{active_rank:02d}_"
+            seen = set()
+            for g in raw_goals:
+                gid = g.get("id") if isinstance(g, dict) else None
+                if not isinstance(gid, str) or not gid.startswith(prefix) or gid in seen:
+                    continue
+                seen.add(gid)
+                goals_out.append(_observed_goal(g, rank_info))
+
+        goal_count = len(goals_out)
+        observed_goals = sum(g["progress_state"] == "observed" for g in goals_out)
+        if is_done:
+            progress_state = "not_applicable"
+        elif goal_count and observed_goals == goal_count:
+            progress_state = "observed"
+        elif observed_goals:
+            progress_state = "partial"
+        else:
+            progress_state = "unavailable"
 
         entry: Dict[str, Any] = {
             "name": meta["name"],
             "reward_stat": meta["reward_stat"],
+            "rank_state": "observed" if rank_ok else "unavailable",
             "ranks_completed": completed,
-            "max_ranks": max_ranks,
+            "max_ranks": max_ranks,  # Static catalog size, including unavailable categories.
             "completed": is_done,
             "current_rank": active_rank,
-            "current_objective": rank_info.get("objective") if active_rank else "All 10 ranks completed!",
+            "current_objective": "All 10 ranks completed!" if is_done else rank_info.get("objective"),
+            "progress_state": progress_state,
         }
 
         if active_rank:
             target = rank_info.get("target")
             if target is not None:
                 entry["target"] = target
-            if len(goals_out) == 1:
-                entry["progress"] = goals_out[0]["progress"]
-                if target is not None:
-                    entry["progress_text"] = f"{goals_out[0]['progress']} / {target}"
-            elif len(goals_out) > 1:
-                done_count = sum(1 for g in goals_out if g["complete"])
-                entry["subgoals_completed"] = done_count
-                entry["subgoals_total"] = len(goals_out)
+            if goal_count <= 1:
+                goal = goals_out[0] if goal_count else None
+                progress = goal["progress"] if goal else None
+                entry["progress"] = progress
+                if goal:
+                    entry["goal"] = goal
+                if target is not None and progress is not None:
+                    entry["progress_text"] = f"{progress} / {target}"
+            else:
+                entry["subgoals_completed"] = (
+                    sum(g["complete"] is True for g in goals_out)
+                    if all(type(g["complete"]) is bool for g in goals_out) else None
+                )
+                entry["subgoals_total"] = goal_count
                 entry["subgoals"] = goals_out
             if next_info:
                 entry["next_rank_objective"] = f"Rank {active_rank + 1}: {next_info['objective']}"
 
         formatted[key] = entry
 
+    all_observed = observed_categories == len(CHALLENGE_CATALOG)
     return {
-        "total_ranks_completed": total_completed,
+        "rank_summary_state": ("observed" if all_observed else "partial" if observed_categories else "unavailable"),
+        "categories_observed": observed_categories,
+        "total_ranks_completed": observed_completed if all_observed else None,
+        "observed_ranks_completed": observed_completed if observed_categories else None,
         "total_ranks_max": total_max,
-        "percent_complete": round((total_completed / total_max) * 100.0, 1) if total_max else 0.0,
+        "percent_complete": round((observed_completed / total_max) * 100.0, 1) if all_observed else None,
         "categories_completed": categories_completed,
         "challenges": formatted,
     }
