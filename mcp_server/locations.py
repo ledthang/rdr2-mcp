@@ -137,9 +137,10 @@ def current_location(status, **filters):
     result = {
         "state": "observed", "coordinates": {k: coords[k] for k in ("x", "y", "z")},
         "heading": heading if finite_number(heading, 360) and heading >= 0 else None,
-        "zones": {k: world.get(k) for k in ("state_hash", "state", "district_hash", "district", "town_hash", "town")},
+        "zones": {k: world.get(k) for k in ("state_hash", "state", "state_source", "district_hash",
+                                            "district", "town_hash", "town", "town_status")},
         "telemetry_health": capture,
-        "note": "Zone names use the existing unverified hash table. Distances are XY estimates to static candidates, not navigable routes, verified unlocks, or spawn guarantees.",
+        "note": "Zone labels may be unmapped or district-inferred. Distances are XY estimates to static candidates, not navigable routes, verified unlocks, or spawn guarantees.",
     }
     try:
         result["nearby_candidates"] = nearest_locations(coords["x"], coords["y"], **filters)

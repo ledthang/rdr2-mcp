@@ -49,6 +49,7 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         return server
 
     call_lock = threading.Lock()
+    diagnostics_registered = not local and live_http and http_diagnostics
 
     def call(name: str, **arguments) -> str:
         # Defer importing Win32 handlers until a local client needs them.
@@ -60,6 +61,11 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
     def rdr2_status() -> str:
         """Get the game and local bridge connection status."""
         return call("rdr2_status")
+
+    @server.tool(structured_output=False)
+    def rdr2_context() -> str:
+        """Get one coherent live context with sample identity and section availability."""
+        return call("rdr2_context", diagnostics_registered=diagnostics_registered)
 
     @server.tool(structured_output=False)
     def rdr2_player_state() -> str:
@@ -118,7 +124,7 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         """Return the advisory mission flag; title and objective are unavailable."""
         return call("rdr2_mission_state")
 
-    if not local and live_http and http_diagnostics:
+    if diagnostics_registered:
         from diagnostics import DiagnosticReader
         reader = DiagnosticReader()
 

@@ -17,11 +17,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <cmath>
 #include "bridge_http.h"
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
 #include "horse_cargo.h"
+#include "satchel_count.h"
 #include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -189,13 +191,17 @@ static float call_float_3f(UINT64 hash, float f0, float f1, float f2) {
     return r ? unpack_float(r[0]) : 0.0f;
 }
 
-static uint32_t call_zone_at_coords(float x, float y, float z, int zoneType) {
+static uint32_t call_zone_at_coords(float x, float y, float z, int zoneType,
+                                    bool* read = nullptr) {
+    if (read) *read = false;
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return 0;
     fn_nativeInit(0x43AD8FC02B429D33ULL); // ZONE::_GET_MAP_ZONE_AT_COORDS
     fn_nativePush64(pack_float(x));
     fn_nativePush64(pack_float(y));
     fn_nativePush64(pack_float(z));
     fn_nativePush64((UINT64)(int64_t)zoneType);
     UINT64* r = fn_nativeCall();
+    if (read) *read = r != nullptr;
     return r ? (uint32_t)r[0] : 0;
 }
 
@@ -292,7 +298,15 @@ static const InventoryQuery INVENTORY_TABLE[] = {
     {"horse_reviver", "CONSUMABLE_HORSE_REVIVER"},
     {"oregano", "CONSUMABLE_HERB_OREGANO"},
     {"creeping_thyme", "CONSUMABLE_HERB_CREEPING_THYME"},
-    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"}
+    {"wild_mint", "CONSUMABLE_HERB_WILD_MINT"},
+    {"indian_tobacco", "CONSUMABLE_HERB_INDIAN_TOBACCO"},
+    {"raw_big_game_meat", "PROVISION_BIG_GAME_MEAT"},
+    {"raw_gristly_mutton", "PROVISION_GRISTLY_MUTTON"},
+    {"raw_mature_venison", "PROVISION_MATURE_VENISON"},
+    {"raw_prime_beef", "PROVISION_PRIME_BEEF"},
+    {"rabbit_pelt_standard", "PROVISION_RABBIT_PELT"},
+    {"rabbit_pelt_poor", "PROVISION_RABBIT_PELT_POOR"},
+    {"rabbit_pelt_perfect", "PROVISION_RABBIT_PELT_PRISTINE"}
 };
 
 struct ChallengeCategory {
@@ -730,7 +744,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
         reason = "OK";
         const auto format = [&](const auto& snapshot) {
             snprintf(body, sizeof(body),
-                "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+                "{\"schema_version\":2,\"asi_api_version\":\"2.1\",\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
                 "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
                 static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
                 snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);
@@ -1070,7 +1084,8 @@ static void TickTelemetryOnce() {
             float temp_c = call_float_3f(0xB98B78C3768AF6E0ULL, px, py, pz);             // _GET_TEMPERATURE_AT_COORDS
 
             uint32_t state_hash = call_zone_at_coords(px, py, pz, 0);
-            uint32_t town_hash = call_zone_at_coords(px, py, pz, 1);
+            bool town_zone_read = false;
+            uint32_t town_hash = call_zone_at_coords(px, py, pz, 1, &town_zone_read);
             uint32_t district_hash = call_zone_at_coords(px, py, pz, 10);
 
             int wp_active = call_int_0(0x202B1BBFC6AB5EE4ULL);                           // IS_WAYPOINT_ACTIVE
@@ -1159,16 +1174,26 @@ static void TickTelemetryOnce() {
             snprintf(arrows_json + apos, sizeof(arrows_json) - apos, "}");
 
             // Inventory / Satchel items & Trinkets
-            int inv_id = call_int_1(0x13D234A2A3F66E63ULL, (UINT64)playerPed);
-            // No guessed player inventory ID: unavailable instead of a false zero count.
-
+            fn_nativeInit(0x13D234A2A3F66E63ULL);
+            fn_nativePush64(static_cast<UINT64>(playerPed));
+            const auto* inventory_result = fn_nativeCall();
+            const int inv_id = satchel_count::story_inventory_id(inventory_result);
             char inv_json[2048];
             int ipos = snprintf(inv_json, sizeof(inv_json), "{");
+            bool first_item = true;
             size_t inv_count = sizeof(INVENTORY_TABLE) / sizeof(INVENTORY_TABLE[0]);
             for (size_t i = 0; inv_id > 0 && i < inv_count && ipos < (int)sizeof(inv_json) - 64; ++i) {
-                int qty = call_int_3(0xE787F05DFC977BDEULL, (UINT64)inv_id, (UINT64)joaat(INVENTORY_TABLE[i].item_id), 0);
-                ipos += snprintf(inv_json + ipos, sizeof(inv_json) - ipos,
-                                 "%s\"%s\":%d", i == 0 ? "" : ",", INVENTORY_TABLE[i].key, qty);
+                fn_nativeInit(0xE787F05DFC977BDEULL);
+                fn_nativePush64(static_cast<UINT64>(inv_id));
+                fn_nativePush64(joaat(INVENTORY_TABLE[i].item_id));
+                fn_nativePush64(0);
+                const auto* count_result = fn_nativeCall();
+                const int n = satchel_count::append(inv_json + ipos, sizeof(inv_json) - ipos,
+                                                    count_result, INVENTORY_TABLE[i].key, first_item);
+                if (n < 0) break;
+                if (!n) continue;
+                ipos += n;
+                first_item = false;
             }
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
@@ -1232,6 +1257,7 @@ static void TickTelemetryOnce() {
                 "    \"temperature_c\": %.1f,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
                 "    \"town_hash\": \"0x%08X\",\n"
+                "    \"town_zone_read\": %s,\n"
                 "    \"district_hash\": \"0x%08X\",\n"
                 "    \"waypoint_active\": %s,\n"
                 "    \"waypoint_coords\": {\"x\": %.2f, \"y\": %.2f}\n"
@@ -1263,7 +1289,7 @@ static void TickTelemetryOnce() {
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
-                state_hash, town_hash, district_hash,
+                state_hash, town_hash, town_zone_read ? "true" : "false", district_hash,
                 wp_active ? "true" : "false",
                 wpx, wpy,
                 challenges_json,

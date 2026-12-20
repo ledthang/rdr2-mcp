@@ -165,6 +165,53 @@ require explicit tunnel placement; no firewall opening is required.
 4. Verify that the removed tools are no longer exposed; if rolling back to an
    earlier build, repeat the Story Mode-only checks with matching files.
 
+## Optional local snapshot history
+
+Runtime history is **off by default**. Set both environment variables before
+starting the Python bridge, with an existing private local directory (outside
+the repository and not shared/synced). For example, in PowerShell:
+
+\`\`\`powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\\RDR2-MCP" | Out-Null
+$env:RDR2_RECORD_SNAPSHOTS = "1"
+$env:RDR2_SNAPSHOT_DB = "$env:LOCALAPPDATA\\RDR2-MCP\\history.sqlite3"
+\`\`\`
+
+The bridge records distinct fresh, authenticated, PID-matched Story Mode
+snapshots on tool calls, not on a separate polling loop. The latest 2,000
+records or seven days (whichever is less) are retained; expired rows are removed
+on writes or explicit prune. Failed/unverified/stale telemetry is not recorded.
+The store is optional, best-effort, and never supplies live tools. No network
+services or new MCP tools are used for history. Runtime records are versioned
+SQLite; the satchel reference is versioned packaged JSON (other static catalogs
+remain in Python pending migration). FTS5 and RTree are optional; the feature
+probe reports availability, and snapshot storage uses ordinary SQLite indexes
+regardless. Future static searches can fall back to ordinary iteration.
+
+Run local offline commands from the repository/package root (no game needed):
+
+\`\`\`powershell
+python mcp_server/snapshot_cli.py features
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" export --format jsonl
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" replay 1
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" diff 1 2
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" import-fixture diagnostic.json
+python mcp_server/snapshot_cli.py --db "$env:RDR2_SNAPSHOT_DB" prune
+\`\`\`
+
+\`import-fixture\` imports a locally saved diagnostic JSON object such as a #49
+response, deduplicates sanitized content, and labels it diagnostic/historical.
+It does not authenticate the fixture or feed it back to live telemetry. Export
+supports JSON arrays and JSONL; record IDs identify entries for replay and
+structural diff. All replay/export records are explicitly historical. Secret-like
+keys, configured bridge tokens, Bearer values and token-shaped 64-hex strings
+are redacted before storing, but game data may still be personal: inspect exports
+before sharing. Retention removes rows, not necessarily every physical copy of
+previous files/backups. Use a user-restricted directory (Windows inherited ACL),
+and delete the DB only after stopping the bridge to discard history. Removing
+\`RDR2_RECORD_SNAPSHOTS\` disables future recording but does not delete existing
+history; prune manually when no new writes occur.
+
 
 ## Opt-in native diagnostics
 
