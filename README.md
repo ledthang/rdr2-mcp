@@ -121,7 +121,7 @@ Start it locally with `py -3.12 mcp_server/server.py --transport streamable-http
 The endpoint is `http://127.0.0.1:8765/mcp`. Set `RDR2_MCP_HTTP_TOKEN` to a fresh
 random 32-byte secret encoded as 64 lowercase hex characters and configure the client
 to send it as a bearer header. Use a different secret from `RDR2_BRIDGE_TOKEN`.
-Keep the listener on loopback; use only private authenticated forwarding as described in the [MCPHub runbook](docs/RUNBOOK.md#optional-local-mcphub-14-pilot) records the offline integration test and its limits.
+Keep loopback as the default. Explicit private LAN binding is available via `--host` and `--allowed-host`; prefer encrypted forwarding and follow the firewall and authentication guidance in the [MCPHub runbook](docs/RUNBOOK.md#live-http-and-optional-screenshots).
 
 ### Local telemetry authentication
 

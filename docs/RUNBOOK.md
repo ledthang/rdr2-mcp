@@ -73,8 +73,7 @@ The previously smoke-tested MCPHub 1.4.0 integration is **offline only**, on the
 host and network namespace as the FastMCP process. Live HTTP is an additional opt-in;
 its real-game acceptance is pending. Keep both listeners
 private. If MCPHub is in a container on a different network namespace, its
-loopback does not reach the host. Do not solve that by binding the native
-bridge or this pilot to all interfaces. Use a same-namespace test instead.
+loopback does not reach the host. Do not expose the native bridge. Prefer the private tunnel described below. Use a same-namespace test instead.
 
 Start the Python HTTP server with a fresh, distinct token (never the native
 bridge or GPS token):
@@ -105,7 +104,14 @@ On the Windows gaming PC, with the matching ASI and bridge token configured,
 start the same command above with `--live-http`. Keep the three bridge, HTTP and
 (optional) GPS credentials distinct. For screenshots, set
 `$env:RDR2_ENABLE_SCREENSHOTS = "1"` and add `--http-screenshots`.
-The server and ASI remain loopback-only; GPS is never exposed over HTTP.
+The server and ASI default to loopback; GPS is never exposed over HTTP.
+
+For a trusted private LAN only, the Python endpoint can explicitly bind using
+`--host 10.6.10.106 --allowed-host 10.6.10.106` (replace with your gaming PC IP).
+Alternatively `--host 0.0.0.0` requires an explicit private IPv4 Host allowlist.
+Restrict Windows Firewall inbound TCP 8765 to the hub source address. HTTP bearer
+credentials are not encrypted; prefer the authenticated encrypted tunnel below.
+Never expose the native ASI or GPS sockets.
 
 For a remote private MCPHub, use a separately authenticated private tunnel
 that terminates in the hub's network namespace (e.g. SSH remote forwarding
