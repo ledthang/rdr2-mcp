@@ -12,6 +12,7 @@ from typing import Dict, Any, Optional, Tuple
 from telemetry_http import fetch_status
 from telemetry_state import TelemetryReader
 from inventory_changes import InventoryChanges
+from snapshot_store import SnapshotRecorder
 
 
 DEFAULT_HTTP_PORT = 28999
@@ -148,6 +149,7 @@ class RDR2Bridge:
         self.port = port
         self._telemetry = TelemetryReader(lambda: fetch_status(self.port))
         self._inventory_changes = InventoryChanges()
+        self._snapshot_recorder = SnapshotRecorder.from_env()
         self.last_known_pid = None
         self.last_known_hwnd = None
 
@@ -271,6 +273,8 @@ class RDR2Bridge:
         health, telemetry = self._telemetry.read()
         if telemetry is not None and not health.get("producer_id", "").startswith(f"{proc['pid']}-"):
             health, telemetry = self._telemetry.disconnected()
+        if telemetry is not None:
+            self._snapshot_recorder.observe(health, telemetry)
         changes = self._inventory_changes.observe(health, telemetry.get("player") if telemetry else None)
         result = {
             "inventory_changes": changes,
