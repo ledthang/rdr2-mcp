@@ -22,6 +22,7 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
+#include "horse_cargo.h"
 #include "satchel_count.h"
 #include "waypoint_wire.h"
 
@@ -1052,6 +1053,7 @@ static void TickTelemetryOnce() {
     int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
 
     static char local_buf[SNAPSHOT_CAPACITY];
+    int payload_written = 0;
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
         g_chal_refresh_ticks = 0;
         PublishStorySnapshot("null");
@@ -1116,6 +1118,21 @@ static void TickTelemetryOnce() {
                 h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
             }
+
+            // Do not attribute last-mounted fallback cargo to the active horse.
+            char horse_cargo_json[768];
+            const bool current_or_owned = has_horse &&
+                ((on_mount && call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed) == mount) ||
+                 call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId) == mount);
+            horse_cargo::BuildHorseCargo(horse_cargo_json, sizeof(horse_cargo_json),
+                current_or_owned ? mount : 0,
+                [](UINT64 hash, auto... args) -> std::optional<uint32_t> {
+                    fn_nativeInit(hash);
+                    (fn_nativePush64(static_cast<UINT64>(args)), ...);
+                    const auto* value = fn_nativeCall();
+                    if (!value) return std::nullopt;
+                    return static_cast<uint32_t>(value[0]);
+                });
 
             // Active weapon
             uint32_t cur_weapon_hash = 0;
@@ -1195,7 +1212,7 @@ static void TickTelemetryOnce() {
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
-            snprintf(local_buf, sizeof(local_buf),
+            payload_written = snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
                 "  \"in_game\": true,\n"
@@ -1231,7 +1248,8 @@ static void TickTelemetryOnce() {
                 "    \"max_health\": %d,\n"
                 "    \"health_core\": %d,\n"
                 "    \"stamina_core\": %d,\n"
-                "    \"bonding_rank\": %d\n"
+                "    \"bonding_rank\": %d,\n"
+                "    \"cargo\": %s\n"
                 "  },\n"
                 "  \"world\": {\n"
                 "    \"mission_flag\": %s,\n"
@@ -1267,7 +1285,7 @@ static void TickTelemetryOnce() {
                 h_dist,
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
-                h_bonding,
+                h_bonding, horse_cargo_json,
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
@@ -1281,7 +1299,9 @@ static void TickTelemetryOnce() {
     }
 
     const bool story = AllowStorySample(static_cast<UINT64>(playerId));
-    PublishStorySnapshot(story ? local_buf : "null");
+    const bool payload_complete = payload_written > 0 &&
+        static_cast<size_t>(payload_written) < sizeof(local_buf);
+    PublishStorySnapshot(story && payload_complete ? local_buf : "null");
     if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
