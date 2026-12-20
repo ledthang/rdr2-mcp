@@ -1105,6 +1105,7 @@ static void TickTelemetryOnce() {
     int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
 
     static char local_buf[SNAPSHOT_CAPACITY];
+    int payload_written = 0;
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
         g_chal_refresh_ticks = 0;
         PublishStorySnapshot("null");
@@ -1245,7 +1246,7 @@ static void TickTelemetryOnce() {
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
-            snprintf(local_buf, sizeof(local_buf),
+            payload_written = snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
                 "  \"in_game\": true,\n"
@@ -1331,7 +1332,9 @@ static void TickTelemetryOnce() {
     }
 
     const bool story = AllowStorySample(static_cast<UINT64>(playerId));
-    PublishStorySnapshot(story ? local_buf : "null");
+    const bool payload_complete = payload_written > 0 &&
+        static_cast<size_t>(payload_written) < sizeof(local_buf);
+    PublishStorySnapshot(story && payload_complete ? local_buf : "null");
     if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
