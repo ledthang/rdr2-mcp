@@ -88,7 +88,7 @@ Using **Google Antigravity**, **Claude Code**, **Cursor**, or another agentic ID
 ```text
 Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my Windows PC for Red Dead Redemption 2 (Story Mode only):
 
-1. Clone https://github.com/wvzuilen/rdr2-mcp.git into a clean local folder and install Python dependencies (`py -m pip install -r mcp_server/requirements.txt`).
+1. Clone https://github.com/wvzuilen/rdr2-mcp.git into a clean local folder and install Python dependencies (`py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt`).
 2. Locate my Red Dead Redemption 2 installation directory and verify whether `ScriptHookRDR2.dll` and an ASI loader (`dinput8.dll`) are present (if missing, tell me where to download ScriptHookRDR2 from dev-c.com).
 3. Build `mod_asi/src/main.cpp` into `RDR2_MCP_Bridge.asi` using either CMake + MSVC or a portable Zig C++ compiler (`zig c++ -target x86_64-windows-gnu -shared -O2 -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -o mod_asi/build/RDR2_MCP_Bridge.asi mod_asi/src/main.cpp -lws2_32 -luser32`), and copy `RDR2_MCP_Bridge.asi` into my RDR2 game root directory.
 4. Add the `rdr2` MCP server entry pointing to my local `mcp_server/server.py` in my MCP client configuration file.
@@ -101,7 +101,7 @@ Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my W
 
 ### 1. Requirements
 * Windows 10 / 11 (64-bit)
-* Python 3.10+
+* Python 3.12 (64-bit; matches the locked Windows dependencies)
 * Red Dead Redemption 2 PC (Story Mode)
 * Optional (for full native telemetry, trackers & GPS waypoints):
   * [ScriptHookRDR2](http://www.dev-c.com/rdr2/scripthookrdr2/) (`ScriptHookRDR2.dll` + ASI loader such as `dinput8.dll`)
@@ -112,7 +112,7 @@ Clone the repository and install Python dependencies:
 ```bash
 git clone https://github.com/wvzuilen/rdr2-mcp.git
 cd rdr2-mcp
-py -m pip install -r mcp_server/requirements.txt
+py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt
 ```
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
