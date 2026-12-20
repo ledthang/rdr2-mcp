@@ -25,7 +25,7 @@
 * **🗺️ World & Environment (`rdr2_world_info`):** Read in-game clock time, ambient temperature (`°C`), active state/town/district names, and waypoint status.
 * **📖 Offline RDR2 Encyclopedia (`rdr2_encyclopedia`):** Instant lookup database for legendary animal locations & trinkets/talismans, hunting weapon tiers, Pearson satchel recipes, and camp upgrades.
 * **🔌 Hybrid Dual Bridge Architecture:**
-  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. The ASI publishes a synchronized snapshot, with no shared memory export or external write path. HTTP and MCP waypoint writes are disabled pending a safe opt-in design.
+  1. **Native In-Game Bridge (`RDR2_MCP_Bridge.asi`):** ScriptHookRDR2 plugin with an authenticated, read-only HTTP endpoint on loopback. MCP status no longer falls back to process memory when the bridge is unavailable or stale. The ASI publishes a synchronized snapshot, with no shared memory export or external write path. The HTTP telemetry bridge and the HTTP MCP pilot do not accept route commands.
   2. **Non-Invasive Process Bridge (Fallback):** Reports Windows process and window metadata only when the ASI is unavailable.
 
 ---
@@ -85,7 +85,7 @@ Install and configure rdr2-mcp from https://github.com/wvzuilen/rdr2-mcp on my W
 
 1. Clone https://github.com/wvzuilen/rdr2-mcp.git into a clean local folder and install Python dependencies (`py -3.12 -m pip install --only-binary=:all: --require-hashes -r mcp_server/requirements.txt`).
 2. Locate my Red Dead Redemption 2 installation directory and verify whether `ScriptHookRDR2.dll` and an ASI loader (`dinput8.dll`) are present (if missing, tell me where to download ScriptHookRDR2 from dev-c.com).
-3. Build `mod_asi/src/main.cpp` into `RDR2_MCP_Bridge.asi` using either CMake + MSVC or a portable Zig C++ compiler (`zig c++ -target x86_64-windows-gnu -shared -O2 -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -o mod_asi/build/RDR2_MCP_Bridge.asi mod_asi/src/main.cpp -lws2_32 -luser32`), and copy `RDR2_MCP_Bridge.asi` into my RDR2 game root directory.
+3. Build `mod_asi/src/main.cpp` into `RDR2_MCP_Bridge.asi` using either CMake + MSVC or a portable Zig C++ compiler (`zig c++ -target x86_64-windows-gnu -shared -O2 -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS -o mod_asi/build/RDR2_MCP_Bridge.asi mod_asi/src/main.cpp -lws2_32 -luser32 -lbcrypt`), and copy `RDR2_MCP_Bridge.asi` into my RDR2 game root directory.
 4. Add the `rdr2` MCP server entry pointing to my local `mcp_server/server.py` in my MCP client configuration file.
 5. Verify all Python modules compile cleanly (`py -m py_compile mcp_server/*.py`) and test `rdr2_status` once the MCP server is reloaded.
 ```
@@ -140,7 +140,32 @@ Polling is demand-driven and limited to one request every 250 ms per MCP server.
 A fresh sample after a disconnect or producer restart is marked as reconnected.
 The supported ScriptHook callback publishes no game data unless the active-player
 and inactive-network checks all succeed. Missing or ambiguous results deny telemetry.
-Waypoint and input writes remain disabled. This is not support for Red Dead Online.
+The legacy input and waypoint write paths remain disabled. This is not support for Red Dead Online.
+
+### Experimental Story Mode GPS route (local stdio only)
+
+Off by default. Use only in Story Mode. Set `RDR2_ENABLE_WAYPOINTS=1` and a fresh
+`RDR2_WAYPOINT_TOKEN` (64 lowercase hex characters) in both the game and local
+stdio MCP server process environments, in addition to `RDR2_BRIDGE_TOKEN`. Keep
+all tokens distinct and out of checked-in configuration. Restart both processes.
+This enables a separate loopback-only control socket (TCP 29000); do not expose
+it or connect it to the HTTP pilot. The stdio server verifies the connected
+socket is owned by the RDR2 process before sending the token.
+
+Call `rdr2_waypoint_session` for the instance epoch and last request ID, then
+use an ID greater than `last_id` for one confirmed `rdr2_waypoint_submit` request.
+The RDR2 game thread rechecks mode, pause/loading state, and active player at
+dispatch. Pending requests expire after two seconds. Poll
+`rdr2_waypoint_status` with the same epoch and ID. Lost responses are
+**unconfirmed**, not safe to replay; do not auto-resubmit. A new game instance
+never accepts an old epoch. Only the latest accepted ID retains its receipt.
+
+This draws a custom GPS multi-route to x/y/z and can replace another custom
+multi-route. It is not the standard red waypoint pin and does not clear the
+player's pin. `dispatched` confirms the native calls were issued, not that the
+route appeared. Open the map to verify the effect. The pilot does not refresh
+or replay a route automatically. Disable the flag and restart to turn off
+commands.
 
 ### 3. Building `RDR2_MCP_Bridge.asi` from Source (Recommended)
 `mod_asi` requires **zero external ScriptHook SDK headers** — `RDR2_MCP_Bridge.asi` resolves the required `ScriptHookRDR2.dll` exports at runtime. The listener starts only when ScriptHook invokes the registered script callback. If the required exports are missing, no native telemetry listener starts; there is no executable-patching fallback.
@@ -149,7 +174,7 @@ Waypoint and input writes remain disabled. This is not support for Red Dead Onli
 ```powershell
 mkdir mod_asi\build -Force
 zig c++ -target x86_64-windows-gnu -shared -O2 -DWIN32_LEAN_AND_MEAN -D_CRT_SECURE_NO_WARNINGS `
-  -o mod_asi\build\RDR2_MCP_Bridge.asi mod_asi\src\main.cpp -lws2_32 -luser32
+  -o mod_asi\build\RDR2_MCP_Bridge.asi mod_asi\src\main.cpp -lws2_32 -luser32 -lbcrypt
 ```
 
 **Option B — CMake + Visual Studio (MSVC):**

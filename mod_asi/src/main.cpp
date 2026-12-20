@@ -8,6 +8,8 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <bcrypt.h>
+#include <atomic>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,6 +18,7 @@
 #include "bridge_http.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
+#include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -48,7 +51,7 @@ static fn_nativeCall_t       fn_nativeCall       = nullptr;
 static fn_getGlobalPtr_t     fn_getGlobalPtr     = nullptr;
 
 static HMODULE          g_hModule = nullptr;
-static volatile LONG    g_running = 1;
+static std::atomic<bool> g_running{true};
 static volatile LONG    g_inTick = 0;
 static LONG             g_server_started = 0;
 static SOCKET           g_listen_sock = INVALID_SOCKET;
@@ -694,6 +697,114 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
     }
 }
 
+// Separate non-HTTP command port. Neither telemetry HTTP nor the MCP HTTP
+// pilot has a command route. One worker receives requests; only ScriptMain
+// may dispatch a game native.
+static char g_waypoint_token[waypoint::wire::token_size + 1]{};
+static std::optional<waypoint::Queue> g_waypoints;
+static unsigned long long g_waypoint_epoch = 0;
+
+static void ServeWaypoint(SOCKET client) {
+    char raw[waypoint::wire::request_size];
+    std::size_t used = 0;
+    const ULONGLONG deadline = GetTickCount64() + 300;
+    while (used < sizeof(raw)) {
+        const ULONGLONG now = GetTickCount64();
+        if (now >= deadline) return;
+        const DWORD timeout = static_cast<DWORD>(deadline - now);
+        if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+                       reinterpret_cast<const char*>(&timeout), sizeof(timeout)) != 0) return;
+        const int count = recv(client, raw + used, static_cast<int>(sizeof(raw) - used), 0);
+        if (count <= 0) return;
+        used += static_cast<std::size_t>(count);
+    }
+    // One exact frame followed by EOF: reject pipelining or trailing bytes.
+    const ULONGLONG now = GetTickCount64();
+    if (now >= deadline) return;
+    const DWORD timeout = static_cast<DWORD>(deadline - now);
+    if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
+                   reinterpret_cast<const char*>(&timeout), sizeof(timeout)) != 0) return;
+    char extra;
+    if (recv(client, &extra, 1, 0) != 0) return;
+    const auto request = waypoint::wire::parse(std::string_view(raw, sizeof(raw)), g_waypoint_token);
+    if (!request || !g_running) return;
+    const char* state = "stale_instance";
+    if (request->op == waypoint::wire::Op::session) {
+        state = "ready";
+    } else if (request->epoch == g_waypoint_epoch) {
+        const auto receipt = request->op == waypoint::wire::Op::submit ?
+            g_waypoints->submit(request->id, request->point, GetTickCount64()) :
+            g_waypoints->status(request->id, GetTickCount64());
+        state = waypoint::wire::name(receipt.state);
+    }
+    char reply[144];
+    const int length = snprintf(reply, sizeof(reply), "{\"epoch\":\"%016llx\",\"state\":\"%s\",\"last_id\":%llu}\n",
+                                g_waypoint_epoch, state,
+                                static_cast<unsigned long long>(g_waypoints->last_id()));
+    if (length > 0 && length < static_cast<int>(sizeof(reply)) &&
+        setsockopt(client, SOL_SOCKET, SO_SNDTIMEO,
+                   reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0)
+        SendAll(client, reply, length);
+}
+
+static DWORD WINAPI WaypointServerThread(LPVOID) {
+    WSADATA wsa;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 1;
+    const SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock == INVALID_SOCKET) { WSACleanup(); return 1; }
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    address.sin_port = htons(waypoint::wire::port);
+    const int exclusive = 1;
+    if (setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+                   reinterpret_cast<const char*>(&exclusive), sizeof(exclusive)) != 0 ||
+        bind(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
+        listen(sock, 4) != 0) {
+        closesocket(sock);
+        WSACleanup();
+        return 1;
+    }
+    while (g_running) {
+        fd_set ready;
+        FD_ZERO(&ready);
+        FD_SET(sock, &ready);
+        timeval timeout{0, 100000};
+        const int selected = select(0, &ready, nullptr, nullptr, &timeout);
+        if (selected == SOCKET_ERROR) break;
+        if (g_running && selected > 0) {
+            const SOCKET client = accept(sock, nullptr, nullptr);
+            if (client != INVALID_SOCKET) {
+                ServeWaypoint(client);
+                closesocket(client);
+            }
+        }
+    }
+    closesocket(sock);
+    WSACleanup();
+    return 0;
+}
+
+static void StartWaypointServer() {
+    char flag[2]{};
+    char bridge_token[65]{};
+    char http_token[65]{};
+    if (GetEnvironmentVariableA("RDR2_ENABLE_WAYPOINTS", flag, sizeof(flag)) != 1 || flag[0] != '1' ||
+        GetEnvironmentVariableA("RDR2_WAYPOINT_TOKEN", g_waypoint_token, sizeof(g_waypoint_token)) != 64 ||
+        !bridge_http::valid_token(g_waypoint_token) ||
+        GetEnvironmentVariableA("RDR2_BRIDGE_TOKEN", bridge_token, sizeof(bridge_token)) != 64 ||
+        !bridge_http::valid_token(bridge_token) || !strcmp(g_waypoint_token, bridge_token)) return;
+    if (GetEnvironmentVariableA("RDR2_MCP_HTTP_TOKEN", http_token, sizeof(http_token)) == 64 &&
+        !strcmp(g_waypoint_token, http_token)) return;
+    if (BCryptGenRandom(nullptr, reinterpret_cast<PUCHAR>(&g_waypoint_epoch),
+                        sizeof(g_waypoint_epoch), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0 ||
+        !g_waypoint_epoch) return;
+    g_waypoints.emplace(true);
+    const HANDLE worker = CreateThread(nullptr, 0, WaypointServerThread, nullptr, 0, nullptr);
+    if (worker) CloseHandle(worker);
+    else g_waypoints.reset();
+}
+
 static DWORD WINAPI HttpServerThread(LPVOID) {
     char token[bridge_http::token_size + 1]{};
     const auto token_len = GetEnvironmentVariableA("RDR2_BRIDGE_TOKEN", token, sizeof(token));
@@ -1012,6 +1123,45 @@ static void TickTelemetryOnce() {
     InterlockedExchange(&g_inTick, 0);
 }
 
+// The historical "waypoint" is a custom GPS multi-route, not the
+// player's normal red map pin. Never clear the player's own waypoint.
+static bool DispatchWaypoint(waypoint::Point point) {
+    fn_nativeInit(0x9E0AB9AAEE87CE28ULL); // MAP::CLEAR_GPS_MULTI_ROUTE
+    fn_nativeCall();
+    fn_nativeInit(0x3D3D15AF7BCAAF83ULL); // MAP::START_GPS_MULTI_ROUTE
+    fn_nativePush64(joaat("COLOR_WAYPOINT"));
+    fn_nativePush64(1);
+    fn_nativePush64(1);
+    fn_nativeCall();
+    fn_nativeInit(0x64C59DD6834FA942ULL); // MAP::ADD_POINT_TO_GPS_MULTI_ROUTE
+    fn_nativePush64(pack_float(static_cast<float>(point.x)));
+    fn_nativePush64(pack_float(static_cast<float>(point.y)));
+    fn_nativePush64(pack_float(static_cast<float>(point.z)));
+    fn_nativePush64(0);
+    fn_nativeCall();
+    fn_nativeInit(0x4426D65E029A4DC0ULL); // MAP::SET_GPS_MULTI_ROUTE_RENDER
+    fn_nativePush64(1);
+    fn_nativeCall();
+    return true; // Dispatch only: these void natives do not confirm map effect.
+}
+
+static bool VerifyWaypointStory() {
+    if (!g_running ||
+        ReadModeBool(0x535384D6067BA42EULL) != NativeBool::No || // HUD::IS_PAUSE_MENU_ACTIVE
+        ReadModeBool(0x71D4BF5890659B0CULL) != NativeBool::No)    // DLC::GET_IS_LOADING_SCREEN_ACTIVE
+        return false;
+    fn_nativeInit(0x217E9DC48139933DULL); // PLAYER::PLAYER_ID
+    const auto* player_value = fn_nativeCall();
+    if (!player_value) return false;
+    const auto player = static_cast<int>(*player_value);
+    if (player < 0) return false;
+    fn_nativeInit(0x096275889B8E0EE0ULL); // PLAYER::PLAYER_PED_ID
+    const auto* ped_value = fn_nativeCall();
+    if (!ped_value || static_cast<int>(*ped_value) <= 0) return false;
+    const UINT64 ped = static_cast<unsigned int>(*ped_value);
+    return ReadModeBool(0xD42BD6EB2E0F1677ULL, &ped) == NativeBool::Yes &&
+        AllowStorySample(static_cast<UINT64>(player));
+}
 static void ScriptMain() {
     // Reach this point only when the supported ScriptHook callback runs.
     if (InterlockedCompareExchange(&g_server_started, 1, 0) == 0) {
@@ -1021,8 +1171,10 @@ static void ScriptMain() {
             return;
         }
         CloseHandle(worker);
+        StartWaypointServer();
     }
     while (g_running) {
+        if (g_waypoints) g_waypoints->tick(GetTickCount64(), VerifyWaypointStory, DispatchWaypoint);
         TickTelemetryOnce();
         fn_scriptWait(200);
     }
@@ -1054,7 +1206,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID) {
         }
         break;
     case DLL_PROCESS_DETACH:
-        g_running = 0;
+        g_running.store(false);
         if (g_listen_sock != INVALID_SOCKET) {
             closesocket(g_listen_sock);
             g_listen_sock = INVALID_SOCKET;

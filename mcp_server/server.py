@@ -83,6 +83,34 @@ def build_server(*, local: bool, port: int) -> FastMCP:
         """Get trinket and talisman ownership and ingredients."""
         return call("rdr2_trinkets", filter=filter)
 
+    from waypoint_control import exchange, token as waypoint_token
+
+    if waypoint_token():
+        def waypoint_exchange(op: int, **kwargs) -> str:
+            from local_tools import bridge
+            process = bridge.find_game_process()
+            return _text(exchange(process["pid"] if process else None, op, **kwargs))
+
+        @server.tool(structured_output=False)
+        def rdr2_waypoint_session() -> str:
+            """Get the session epoch and last request ID for opt-in Story Mode GPS routes."""
+            return waypoint_exchange(0)
+
+        @server.tool(structured_output=False)
+        def rdr2_waypoint_submit(epoch: str, request_id: int, x: float, y: float,
+                                 z: float, confirm: bool = False) -> str:
+            """With player confirmation, request a Story Mode GPS route to x,y,z, not a map pin.
+            Use an ID above last_id; never replay ambiguous results. Query status instead.
+            """
+            if confirm is not True:
+                return _text({"state": "confirmation_required"})
+            return waypoint_exchange(1, epoch=epoch, request_id=request_id, xyz=(x, y, z))
+
+        @server.tool(structured_output=False)
+        def rdr2_waypoint_status(epoch: str, request_id: int) -> str:
+            """Poll the latest route request; dispatched does not confirm the map effect."""
+            return waypoint_exchange(2, epoch=epoch, request_id=request_id)
+
     # Capture is deliberately not registered until #9 can guarantee game-window-only output.
     return server
 

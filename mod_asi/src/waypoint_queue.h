@@ -10,6 +10,7 @@ namespace waypoint {
 struct Point {
     double x;
     double y;
+    double z = 0;
 };
 
 enum class State { disabled, invalid, busy, stale_id, conflict, queued, running, expired,
@@ -35,7 +36,8 @@ public:
         expire(now_ms);
         if (entry_) {
             if (id == entry_->id) {
-                if (point.x != entry_->point.x || point.y != entry_->point.y)
+                if (point.x != entry_->point.x || point.y != entry_->point.y ||
+                    point.z != entry_->point.z)
                     return {id, State::conflict};
                 return {id, entry_->state};
             }
@@ -54,6 +56,11 @@ public:
         if (!entry_ || id > entry_->id) return {id, State::unknown_id};
         if (id < entry_->id) return {id, State::stale_id};
         return {id, entry_->state};
+    }
+
+    std::uint64_t last_id() {
+        std::lock_guard<std::mutex> guard(mutex_);
+        return entry_ ? entry_->id : 0;
     }
 
     // Only the registered game-thread callback may call this method. The verifier
@@ -91,8 +98,9 @@ private:
     };
 
     static bool valid(Point point) {
-        return std::isfinite(point.x) && std::isfinite(point.y) &&
-               std::abs(point.x) <= coordinate_limit && std::abs(point.y) <= coordinate_limit;
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+               std::abs(point.x) <= coordinate_limit && std::abs(point.y) <= coordinate_limit &&
+               std::abs(point.z) <= coordinate_limit;
     }
 
     void expire(std::uint64_t now_ms) {

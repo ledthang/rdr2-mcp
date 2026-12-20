@@ -1,9 +1,11 @@
 #include "waypoint_queue.h"
+#include "waypoint_wire.h"
 
 #include <atomic>
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -17,6 +19,25 @@ static void check(bool value) {
 
 int main() {
     const Point p{10.25, -20.5};
+    const std::string token(64, 'a');
+    std::string frame(waypoint::wire::request_size, '\0');
+    frame.replace(0, 4, "RWP1");
+    frame.replace(5, 64, token);
+    check(waypoint::wire::parse(frame, token)->op == waypoint::wire::Op::session);
+    check(!waypoint::wire::parse(frame + "x", token));
+    check(!waypoint::wire::parse(frame, std::string(64, 'b')));
+    frame[4] = 1;
+    check(!waypoint::wire::parse(frame, token));
+    frame[69] = 1;
+    frame[77] = 5;
+    frame[85] = 100; // x = +1.00
+    frame.replace(89, 4, "\x9c\xff\xff\xff", 4); // y = -1.00
+    const auto request = waypoint::wire::parse(frame, token);
+    check(request && request->epoch == 1 && request->id == 5 &&
+          request->point.x == 1.0 && request->point.y == -1.0);
+    frame[4] = 2;
+    check(!waypoint::wire::parse(frame, token)); // status carries no coordinates
+
     Queue disabled;
     check(disabled.submit(1, p, 0).state == State::disabled);
     disabled.tick(0, [] { std::abort(); return true; },
