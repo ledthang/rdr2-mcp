@@ -2,9 +2,12 @@
 import argparse
 import json
 from pathlib import Path
+import re
 
 
 _MAX_RECORD = 256 * 1024
+_HASH = re.compile(r"0x[0-9A-Fa-f]{8}")
+_SLOTS = (5, 6, 7)
 
 
 def _int(value, minimum=0, maximum=2**53-1):
@@ -27,7 +30,58 @@ def _snapshot(row):
             or captured is None or not isinstance(telemetry, dict)):
         raise ValueError("invalid telemetry envelope")
     player = telemetry.get("player")
-    return producer, sequence, captured, player if isinstance(player, dict) else {}
+    return producer, sequence, captured, player if isinstance(player, dict) else {}, _cargo(telemetry)
+
+
+def _cargo(telemetry):
+    horse = telemetry.get("horse")
+    if not isinstance(horse, dict) or horse.get("active") is not True:
+        return None
+    cargo = horse.get("cargo", telemetry.get("horse_cargo"))
+    if (not isinstance(cargo, dict) or cargo.get("state") != "partial"
+            or cargo.get("coverage") != "attachments_only"):
+        return None
+    slots = cargo.get("slots")
+    if not isinstance(slots, list) or len(slots) > len(_SLOTS):
+        return None
+    seen = set()
+    observed = {}
+    for slot in slots:
+        if not isinstance(slot, dict):
+            return None
+        number = slot.get("slot")
+        if type(number) is not int or number not in _SLOTS or number in seen:
+            return None
+        seen.add(number)
+        if slot.get("state") != "observed":
+            continue
+        model, carry = slot.get("model_hash"), slot.get("carry_config_hash")
+        if (not isinstance(model, str) or not _HASH.fullmatch(model) or int(model, 16) == 0
+                or not isinstance(carry, str) or not _HASH.fullmatch(carry)):
+            continue
+        quality = slot.get("skinning_quality")
+        observed[number] = {"model_hash": model.lower(), "carry_config_hash": carry.lower(),
+                            "skinning_quality": quality if quality in ("low", "medium", "high") else None}
+    return observed
+
+
+def _compare_cargo(before, after):
+    if before is None and after is None:
+        return "unavailable", []
+    changes = []
+    for slot in _SLOTS:
+        prior = before.get(slot) if before else None
+        current = after.get(slot) if after else None
+        if prior == current:
+            continue
+        if prior is not None and current is not None:
+            state = "observation_changed"
+        elif prior is not None:
+            state = "not_observed_after"
+        else:
+            state = "new_observation"
+        changes.append({"slot": slot, "state": state, "before": prior, "after": current})
+    return "partial", changes
 
 
 def summarize(before, after, *, include_warnings=False):
@@ -46,6 +100,7 @@ def summarize(before, after, *, include_warnings=False):
               "bounty_raw": delta("bounty_raw", 2**31-1)}
     for name in ("health_core", "stamina_core", "dead_eye_core"):
         fields[name] = delta(name, 100)
+    cargo_state, cargo_changes = _compare_cargo(older[4], newer[4])
     warnings = []
     if include_warnings:
         for name in ("health_core", "stamina_core", "dead_eye_core"):
@@ -57,10 +112,16 @@ def summarize(before, after, *, include_warnings=False):
         change = fields["bounty_raw"]["delta"]
         if change is not None and change > 0:
             warnings.append({"kind": "bounty_raw_increased", "delta_raw": change})
+        for slot in cargo_changes:
+            if slot["state"] == "not_observed_after":
+                warnings.append({"kind": "cargo_observation_missing", "slot": slot["slot"],
+                                 "note": "Not observed in the newer sample; does not establish item loss."})
     return {"historical": True, "elapsed_ms": newer[2] - older[2],
             "sequence_span": [older[1], newer[1]], "net_changes": fields,
             "warnings_requested": include_warnings, "warnings": warnings,
-            "cargo_state": "unavailable"}
+            "cargo_state": cargo_state, "cargo_observation_changes": cargo_changes,
+            "cargo_coverage": ("Absent data does not imply empty slots or item loss; "
+                               "the selected horse may differ between samples.")}
 
 
 def _read_record(path):

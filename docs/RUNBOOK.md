@@ -301,3 +301,9 @@ capture intervals within each producer, excluding nonmonotonic samples and
 flagging clock reversals. On-demand samples are not a continuous performance
 trace, and these values cannot establish game FPS, HTTP RTT, or dropped frames.
 The command adds no sampling, writes no records, and prints no sample payloads.
+
+When both replay records contain the bounded horse attachment payload,
+`session_summary.py` compares only documented slots. Missing observations
+never mean an empty slot or item loss; the two samples could even show
+different active horses. `--warnings` can flag that a previously observed
+slot is not observed in the newer record; it does not infer loss or quantity.
