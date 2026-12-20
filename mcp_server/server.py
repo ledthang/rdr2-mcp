@@ -62,6 +62,11 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         return call("rdr2_status")
 
     @server.tool(structured_output=False)
+    def rdr2_context() -> str:
+        """Get one coherent live context with sample identity and section availability."""
+        return call("rdr2_context")
+
+    @server.tool(structured_output=False)
     def rdr2_player_state() -> str:
         """Get the current player state."""
         return call("rdr2_player_state")

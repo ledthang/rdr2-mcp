@@ -734,7 +734,7 @@ static void ServeTelemetry(SOCKET client, std::string_view host, std::string_vie
         reason = "OK";
         const auto format = [&](const auto& snapshot) {
             snprintf(body, sizeof(body),
-                "{\"schema_version\":2,\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
+                "{\"schema_version\":2,\"asi_api_version\":\"2.1\",\"producer_id\":\"%lu-%llu\",\"sequence\":%llu,"
                 "\"captured_at_unix_ms\":%llu,\"telemetry\":%s}",
                 static_cast<unsigned long>(GetCurrentProcessId()), snapshot.generation,
                 snapshot.sequence, snapshot.captured_at_unix_ms, snapshot.payload);

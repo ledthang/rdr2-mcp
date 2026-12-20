@@ -31,6 +31,7 @@ class SmokeTests(unittest.TestCase):
                         listing = await session.list_tools()
                         tools = {tool.name: tool for tool in listing.tools}
                         self.assertIn("rdr2_player_state", tools)
+                        self.assertIn("rdr2_context", tools)
                         self.assertNotIn("rdr2_send_input", tools)
                         self.assertNotIn("rdr2_set_waypoint", tools)
                         result = await session.call_tool("rdr2_encyclopedia", {"category": "satchels"})
@@ -44,12 +45,16 @@ class SmokeTests(unittest.TestCase):
             root = Path(d)
             server = root / "mcp_server"
             server.mkdir()
+            (server / "data").mkdir()
             (root / "docs").mkdir()
             asi = root / "RDR2_MCP_Bridge.asi"
             for p in (asi, root / "LICENSE", root / "README.md", root / "docs/RUNBOOK.md",
                       server / "server.py", server / "requirements.txt"):
                 p.write_bytes(b"fixture")
             (server / ".env").write_text("synthetic")
+            (server / "data/satchels.v1.json").write_text("dataset")
+            (server / "data/snapshot.json").write_text("private fixture")
+            (server / "data/runtime.sqlite").write_text("private database")
             first = package(root, asi, root / "first")
             os.utime(asi, (1234567890, 1234567890))
             second = package(root, asi, root / "second")
@@ -60,7 +65,8 @@ class SmokeTests(unittest.TestCase):
             with ZipFile(first) as archive:
                 self.assertEqual(archive.namelist(), [
                     "LICENSE", "RDR2_MCP_Bridge.asi", "README.md",
-                    "docs/RUNBOOK.md", "mcp_server/requirements.txt", "mcp_server/server.py",
+                    "docs/RUNBOOK.md", "mcp_server/data/satchels.v1.json",
+                    "mcp_server/requirements.txt", "mcp_server/server.py",
                 ])
 
 
