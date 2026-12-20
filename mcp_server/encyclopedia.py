@@ -5,6 +5,11 @@ Provides structured offline lookup data for hunting, satchel crafting, camp upgr
 
 from typing import Dict, Any, List, Optional
 
+if __package__:
+    from .static_data import load_satchels
+else:
+    from static_data import load_satchels
+
 
 LEGENDARY_ANIMALS: Dict[str, Dict[str, Any]] = {
     "bear": {
@@ -58,55 +63,7 @@ LEGENDARY_ANIMALS: Dict[str, Dict[str, Any]] = {
 }
 
 
-SATCHEL_RECIPES: Dict[str, Dict[str, Any]] = {
-    "tonics": {
-        "name": "Tonics Satchel",
-        "capacity": "Increases carrying capacity for all tonics to 99 (when combined) or 5 to 7",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Buck Pelt", "1x Perfect Elk Pelt"],
-        "camp_requirement": "Leather Working Tools purchased from Ledger"
-    },
-    "ingredients": {
-        "name": "Ingredients Satchel",
-        "capacity": "Increases carrying capacity for all edible plants and crafting ingredients",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Badger Pelt", "1x Perfect Squirrel Pelt"],
-        "camp_requirement": "Donate 5 carcasses to Pearson"
-    },
-    "kit": {
-        "name": "Kit Satchel",
-        "capacity": "Increases carrying capacity for all types of equipment and kits",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Elk Pelt", "1x Perfect Panther Pelt"],
-        "camp_requirement": "Donate 3 valuables to the camp tithing box"
-    },
-    "provisions": {
-        "name": "Provisions Satchel",
-        "capacity": "Increases carrying capacity for all food items and provisions",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Bison Pelt", "1x Perfect Raccoon Pelt"],
-        "camp_requirement": "Upgrade Pearson's Wagon twice"
-    },
-    "materials": {
-        "name": "Materials Satchel",
-        "capacity": "Increases carrying capacity for mostly non-edible plant and animal parts",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Boar Pelt", "1x Perfect Iguana Skin"],
-        "camp_requirement": "Craft 3 recipes at the scout campfire"
-    },
-    "valuables": {
-        "name": "Valuables Satchel",
-        "capacity": "Increases carrying capacity for all valuables (watches, jewelry)",
-        "requirements": ["1x Perfect Deer Pelt", "1x Perfect Beaver Pelt", "1x Perfect Rabbit Pelt"],
-        "camp_requirement": "Donate $50 into the camp tithing box"
-    },
-    "legend_of_the_east": {
-        "name": "Legend of the East Satchel (ULTIMATE)",
-        "capacity": "MASSIVELY increases carrying capacity for EVERY item in the game to 99!",
-        "requirements": [
-            "Craft all 6 preceding satchels",
-            "1x Perfect Deer Pelt",
-            "1x Perfect Cougar Pelt",
-            "1x Perfect Wolf Pelt"
-        ],
-        "camp_requirement": "All other 6 satchels crafted at Pearson"
-    }
-}
+SATCHEL_RECIPES = load_satchels()
 
 
 CAMP_UPGRADES: Dict[str, Dict[str, Any]] = {
