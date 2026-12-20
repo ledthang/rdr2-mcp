@@ -1085,6 +1085,19 @@ static bool InspectNearbyAnimal(int ped, nearby::Animal& animal) {
     return true;
 }
 
+// Observe only retained, eligible animals during the same bounded sample.
+static int ObserveNearbyCompendium(int ped) {
+    const auto id = static_cast<UINT64>(ped);
+    fn_nativeInit(0x1CFA0219D8E1CF25ULL); // COMPENDIUM_GET_ENTRY_BY_PED_INDEX
+    fn_nativePush64(joaat("ANIMALS"));
+    fn_nativePush64(id);
+    const auto* entry = fn_nativeCall();
+    // Zero is a valid index. Negative or absent means no reliable observation.
+    if (!entry || static_cast<int32_t>(*entry) < 0) return -1;
+    const auto observed = ReadModeBool(0x23B5E9C5160BC04FULL, &id);
+    return observed == NativeBool::Yes ? 1 : observed == NativeBool::No ? 0 : -1;
+}
+
 static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, nearby::Point origin) {
     snprintf(out, capacity, "null");
     if (!g_nearby_enabled || !fn_worldGetAllPeds || !nearby::valid(origin)) return;
@@ -1097,7 +1110,8 @@ static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, n
     if (!g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
         g_nearby_last_ms = now;
         g_nearby_sample = nearby::scan(origin, ped, now, fn_worldGetAllPeds, InspectNearbyAnimal,
-            [player] { return AllowStorySample(static_cast<UINT64>(player)); }, GetTickCount64);
+            [player] { return AllowStorySample(static_cast<UINT64>(player)); }, GetTickCount64,
+            ObserveNearbyCompendium);
     }
     if (!g_nearby_sample.available || now - g_nearby_sample.captured_ms >= nearby::interval_ms) return;
     size_t used = 0;
@@ -1115,8 +1129,9 @@ static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, n
         char quality[8] = "null";
         if (item.quality >= 0) snprintf(quality, sizeof(quality), "%d", item.quality);
         ok = append("%s{\"species_hash\":\"0x%08X\",\"quality_raw\":%s,"
-            "\"distance_m\":%.1f,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}",
-            i ? "," : "", item.species, quality, item.distance,
+            "\"compendium_observed\":%s,\"distance_m\":%.1f,\"x\":%.2f,\"y\":%.2f,\"z\":%.2f}",
+            i ? "," : "", item.species, quality,
+            item.compendium_observed == 1 ? "true" : item.compendium_observed == 0 ? "false" : "null", item.distance,
             item.position.x, item.position.y, item.position.z);
     }
     if (!ok || !append("]}")) snprintf(out, capacity, "null");
@@ -1166,7 +1181,7 @@ static void TickTelemetryOnce() {
                 InterlockedExchange(&g_inTick, 0);
                 return;
             }
-            char nearby_json[1200];
+            char nearby_json[1536];
             NearbyAnimalsJson(nearby_json, sizeof(nearby_json), playerId, playerPed, {px, py, pz});
             float heading = call_float_1(0xC230DD956E2F5507ULL, (UINT64)playerPed);      // GET_ENTITY_HEADING
             int health = call_int_1(0x82368787EA73C0F7ULL, (UINT64)playerPed);           // GET_ENTITY_HEALTH
