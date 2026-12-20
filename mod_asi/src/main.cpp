@@ -22,6 +22,7 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
+#include "horse_identity.h"
 #include "waypoint_wire.h"
 
 #pragma comment(lib, "ws2_32.lib")
@@ -1083,23 +1084,17 @@ static void TickTelemetryOnce() {
                 call_vec3_0(0x29B30D07C3F7873BULL, &wpx, &wpy, &wpz);                    // _GET_WAYPOINT_COORDS
             }
             const int on_mount = call_int_1(0x460BC76A0E10655EULL, (UINT64)playerPed);
-            int mount = 0;
-            const char* horse_source = "unavailable";
-            const auto choose_horse = [&](int candidate, const char* source) {
-                if (!mount && candidate > 0 &&
-                    call_int_1(0xD42BD6EB2E0F1677ULL, static_cast<UINT64>(candidate)) == 1) {
-                    mount = candidate;
-                    horse_source = source;
-                }
-            };
-            if (on_mount == 1)
-                choose_horse(call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed), "ridden");
-            if (!mount)
-                choose_horse(call_int_1(0x46FA0AE18F4C7FA9ULL, (UINT64)playerId), "active");
-            if (!mount)
-                choose_horse(call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId), "owned");
-            if (!mount)
-                choose_horse(call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed), "last_ridden");
+            const auto horse_selection = horse_identity::select(
+                on_mount == 1,
+                [&] { return call_int_1(0xE7E11B8DCBED1058ULL, (UINT64)playerPed); },
+                [&] { return call_int_1(0x46FA0AE18F4C7FA9ULL, (UINT64)playerId); },
+                [&] { return call_int_1(0xF49F14462F0AE27CULL, (UINT64)playerId); },
+                [&] { return call_int_1(0x4C8B59171957BCF7ULL, (UINT64)playerPed); },
+                [&](int candidate) {
+                    return call_int_1(0xD42BD6EB2E0F1677ULL, static_cast<UINT64>(candidate)) == 1;
+                });
+            const int mount = horse_selection.handle;
+            const char* horse_source = horse_selection.source;
             const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
             int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
@@ -1119,13 +1114,8 @@ static void TickTelemetryOnce() {
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
                 fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
                 fn_nativePush64(static_cast<UINT64>(mount));
-                if (const auto* raw = fn_nativeCall()) {
-                    const uint32_t bits = static_cast<uint32_t>(raw[0]);
-                    float stamina = 0.0f;
-                    memcpy(&stamina, &bits, sizeof(stamina));
-                    if (stamina >= 0.0f && stamina <= 1.0f)
-                        snprintf(horse_stamina, sizeof(horse_stamina), "%.4f", stamina);
-                }
+                const auto stamina = horse_identity::normalized_stamina(fn_nativeCall());
+                if (stamina) snprintf(horse_stamina, sizeof(horse_stamina), "%.4f", *stamina);
                 switch (h_model) {
                 case static_cast<uint32_t>(-2026265047):
                     horse_breed = "\"Ardennes\""; horse_coat = "\"Iron Grey Roan\""; break;
