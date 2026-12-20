@@ -74,6 +74,7 @@ static bool g_nearby_enabled = false;
 static nearby::Sample g_nearby_sample{};
 static std::uint64_t g_nearby_last_ms = 0;
 static int g_nearby_last_ped = 0;
+static int g_nearby_last_player = -1;
 
 static constexpr size_t SNAPSHOT_CAPACITY = 16384;
 static SnapshotStore<SnapshotLock, SNAPSHOT_CAPACITY> g_snapshots;
@@ -1064,9 +1065,11 @@ static void NearbyAnimalsJson(char* out, size_t capacity, int player, int ped, n
     snprintf(out, capacity, "null");
     if (!g_nearby_enabled || !fn_worldGetAllPeds || !nearby::valid(origin)) return;
     const auto now = GetTickCount64();
-    if (ped != g_nearby_last_ped || !g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
+    if (player != g_nearby_last_player || ped != g_nearby_last_ped ||
+        !g_nearby_last_ms || now - g_nearby_last_ms >= nearby::interval_ms) {
         g_nearby_last_ms = now;
         g_nearby_last_ped = ped;
+        g_nearby_last_player = player;
         g_nearby_sample = nearby::scan(origin, ped, now, fn_worldGetAllPeds, InspectNearbyAnimal,
             [player] { return AllowStorySample(static_cast<UINT64>(player)); }, GetTickCount64);
     }
@@ -1097,6 +1100,7 @@ static void ResetNearbyAnimals() {
     g_nearby_sample = {};
     g_nearby_last_ms = 0;
     g_nearby_last_ped = 0;
+    g_nearby_last_player = -1;
 }
 
 static void TickTelemetryOnce() {
@@ -1337,18 +1341,16 @@ static void TickTelemetryOnce() {
             );
             if (written <= 0 || static_cast<size_t>(written) >= sizeof(local_buf)) {
                 snprintf(local_buf, sizeof(local_buf), "null");
-            } else if (strcmp(nearby_json, "null") != 0 &&
-                    static_cast<size_t>(written) + strlen(nearby_json) + 32 < sizeof(local_buf)) {
-                // Optional telemetry never evicts or truncates the core snapshot.
-                snprintf(local_buf + written - 1, sizeof(local_buf) - written + 1,
-                         ",\"nearby_animals\":%s}", nearby_json);
+            } else {
+                nearby::append_sample(local_buf, sizeof(local_buf), static_cast<size_t>(written), nearby_json);
             }
     }
 
     const bool story = AllowStorySample(static_cast<UINT64>(playerId));
-    if (!story) ResetNearbyAnimals();
-    PublishStorySnapshot(story ? local_buf : "null");
-    if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    const bool accepted = story && strcmp(local_buf, "null") != 0;
+    if (!accepted) ResetNearbyAnimals();
+    PublishStorySnapshot(accepted ? local_buf : "null");
+    if (accepted) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }

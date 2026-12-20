@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <string_view>
 
 namespace nearby {
 constexpr int pool_limit = 32;
@@ -29,6 +31,26 @@ struct Sample {
     std::array<Animal, result_limit> animals{};
     std::size_t size = 0;
 };
+
+// Append one trusted, serialized sample without modifying the core if it
+// is incomplete, malformed at the boundary, or has insufficient space.
+inline bool append_sample(char* core, std::size_t capacity, std::size_t size,
+                          std::string_view sample) {
+    constexpr std::string_view prefix = ",\"nearby_animals\":";
+    if (size < 2 || size >= capacity || core[0] != '{' ||
+        core[size - 1] != '}' || core[size] != '\0' ||
+        sample.size() < 2 || sample.front() != '{' || sample.back() != '}' ||
+        capacity - size <= prefix.size() || capacity - size - prefix.size() <= sample.size())
+        return false;
+    char* next = core + size - 1;
+    std::memcpy(next, prefix.data(), prefix.size());
+    next += prefix.size();
+    std::memcpy(next, sample.data(), sample.size());
+    next += sample.size();
+    *next++ = '}';
+    *next = '\0';
+    return true;
+}
 
 template <class Enumerate, class Inspect, class CheckStory, class Clock>
 Sample scan(Point origin, int player, std::uint64_t start, Enumerate enumerate, Inspect inspect,

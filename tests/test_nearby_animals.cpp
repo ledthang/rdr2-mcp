@@ -5,6 +5,14 @@
 void expect(bool value) { if (!value) std::abort(); }
 
 int main() {
+    char combined[60] = "{\"horse_cargo\":null}";
+    const auto length = std::strlen(combined);
+    expect(!nearby::append_sample(combined, length + 2, length, "{}"));
+    expect(!nearby::append_sample(combined, sizeof(combined), length - 1, "{}"));
+    expect(!nearby::append_sample(combined, sizeof(combined), length, "null"));
+    expect(std::strcmp(combined, "{\"horse_cargo\":null}") == 0);
+    expect(nearby::append_sample(combined, sizeof(combined), length, "{}"));
+    expect(std::strcmp(combined, "{\"horse_cargo\":null,\"nearby_animals\":{}}") == 0);
     std::uint64_t now = 1000;
     bool story = true;
     int calls = 0;
