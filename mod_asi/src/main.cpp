@@ -22,6 +22,7 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "story_mode.h"
+#include "story_cache.h"
 #include "horse_cargo.h"
 #include "satchel_count.h"
 #include "waypoint_wire.h"
@@ -78,7 +79,7 @@ static bool g_game_file_version_known = false;
 static ULONGLONG g_last_diagnostic_sample = 0; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
-static int g_chal_refresh_ticks = 0;
+static story_cache::Refresh g_story_sections;
 
 static const int SERVER_PORT = 28999;
 
@@ -1035,27 +1036,37 @@ static void PublishStorySnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     if (!g_story_generation) g_story_generation = stamp;
     g_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
-    if (g_diagnostics_enabled && !strcmp(payload, "null")) {
-        PublishDiagnosticSnapshot("null");
+    if (!strcmp(payload, "null")) {
+        g_story_sections.invalidate();
+        if (g_diagnostics_enabled) PublishDiagnosticSnapshot("null");
     }
+}
+
+static story_cache::Identity ReadStoryIdentity() {
+    fn_nativeInit(0x217E9DC48139933DULL); // PLAYER::PLAYER_ID
+    const auto* raw_player = fn_nativeCall();
+    if (!raw_player) return {};
+    const int player = static_cast<int>(raw_player[0]);
+    if (player < 0) return {};
+    fn_nativeInit(0x096275889B8E0EE0ULL); // PLAYER::PLAYER_PED_ID
+    const auto* raw_ped = fn_nativeCall();
+    return {player, raw_ped ? static_cast<int>(raw_ped[0]) : 0};
 }
 
 static void TickTelemetryOnce() {
     if (InterlockedCompareExchange(&g_inTick, 1, 0) != 0) return;
 
-    int playerId = call_int_0(0x217E9DC48139933DULL);      // PLAYER::PLAYER_ID
-    if (playerId < 0 || !AllowStorySample(static_cast<UINT64>(playerId))) {
-        g_chal_refresh_ticks = 0;
+    const auto identity = ReadStoryIdentity();
+    const int playerId = identity.player;
+    const int playerPed = identity.ped;
+    if (!identity.valid() || !AllowStorySample(static_cast<UINT64>(playerId))) {
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
     }
-    int playerPed = call_int_0(0x096275889B8E0EE0ULL);     // PLAYER::PLAYER_PED_ID
-
     static char local_buf[SNAPSHOT_CAPACITY];
     int payload_written = 0;
     if (!playerPed || !call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)playerPed)) {
-        g_chal_refresh_ticks = 0;
         PublishStorySnapshot("null");
         InterlockedExchange(&g_inTick, 0);
         return;
@@ -1201,14 +1212,11 @@ static void TickTelemetryOnce() {
             static char challenges_json[8192] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
-            static int cached_inv_id = -1;
-            if (g_chal_refresh_ticks == 0 || cached_inv_id != inv_id || ++g_chal_refresh_ticks >= 5) {
-                cached_inv_id = inv_id;
+            if (g_story_sections.needs_refresh(identity, inv_id)) {
                 BuildChallengesJson(challenges_json, sizeof(challenges_json));
                 BuildCampUpgradesJson(camp_upgrades_json, sizeof(camp_upgrades_json));
                 if (inv_id > 0) BuildTrinketsJson(inv_id, trinkets_json, sizeof(trinkets_json));
                 else snprintf(trinkets_json, sizeof(trinkets_json), "null");
-                g_chal_refresh_ticks = 1;
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
@@ -1298,11 +1306,12 @@ static void TickTelemetryOnce() {
             );
     }
 
-    const bool story = AllowStorySample(static_cast<UINT64>(playerId));
+    const bool story = identity.matches(ReadStoryIdentity()) &&
+        AllowStorySample(static_cast<UINT64>(playerId));
     const bool payload_complete = payload_written > 0 &&
         static_cast<size_t>(payload_written) < sizeof(local_buf);
     PublishStorySnapshot(story && payload_complete ? local_buf : "null");
-    if (story) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
+    if (story && payload_complete) SampleDiagnostics(static_cast<UINT64>(playerId), static_cast<uint32_t>(playerPed));
 
     InterlockedExchange(&g_inTick, 0);
 }
@@ -1384,6 +1393,7 @@ static void ScriptMain() {
     // The supported callback is invoked outside DLL attach. The plugin is
     // process-lifetime once activated; ScriptHook has no pre-unload drain hook.
     if (!g_running || g_server_started.exchange(true)) return;
+    g_story_sections.invalidate();
     HMODULE module = nullptr;
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
                             GET_MODULE_HANDLE_EX_FLAG_PIN,
