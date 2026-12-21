@@ -1228,9 +1228,11 @@ static void TickTelemetryOnce() {
             const char* horse_source = horse_selection.source;
             const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
-            int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
+            int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0;
             uint32_t h_model = 0;
             char horse_stamina[32] = "null";
+            char horse_bonding_rank[32] = "null";
+            char horse_bonding_points[32] = "null";
             const char* horse_breed = "null";
             const char* horse_coat = "null";
             if (has_horse) {
@@ -1241,7 +1243,17 @@ static void TickTelemetryOnce() {
                 h_max_health = call_int_2(0x15D757606D170C3CULL, (UINT64)mount, 0);
                 h_health_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 0);
                 h_stamina_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 1);
-                h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
+                // Read documented attribute index 7 (PA_BONDING) on the selected ped.
+                fn_nativeInit(0xA4C8E23E29040DE0ULL); // GET_ATTRIBUTE_RANK
+                fn_nativePush64(static_cast<UINT64>(mount));
+                fn_nativePush64(7);
+                const auto rank = horse_identity::nonnegative_attribute(fn_nativeCall(), 4);
+                if (rank) snprintf(horse_bonding_rank, sizeof(horse_bonding_rank), "%u", *rank);
+                fn_nativeInit(0x219DA04BAA9CB065ULL); // GET_ATTRIBUTE_POINTS
+                fn_nativePush64(static_cast<UINT64>(mount));
+                fn_nativePush64(7);
+                const auto points = horse_identity::nonnegative_attribute(fn_nativeCall());
+                if (points) snprintf(horse_bonding_points, sizeof(horse_bonding_points), "%u", *points);
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
                 fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
                 fn_nativePush64(static_cast<UINT64>(mount));
@@ -1473,7 +1485,8 @@ static void TickTelemetryOnce() {
                 "    \"max_health\": %d,\n"
                 "    \"health_core\": %d,\n"
                 "    \"stamina_core\": %d,\n"
-                "    \"bonding_rank\": %d,\n"
+                "    \"bonding_rank\": %s,\n"
+                "    \"bonding_points_raw\": %s,\n"
                 "    \"cargo\": %s\n"
                 "  },\n"
                 "  \"world\": {\n"
@@ -1513,7 +1526,7 @@ static void TickTelemetryOnce() {
                 h_dist,
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
-                h_bonding, horse_cargo_json,
+                horse_bonding_rank, horse_bonding_points, horse_cargo_json,
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
