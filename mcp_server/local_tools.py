@@ -36,6 +36,10 @@ def handle_tool_call(name: str, arguments: Dict[str, Any]) -> Any:
         from personal_planning import plan_activity
         return plan_activity(bridge.get_full_status(), **arguments)
 
+    elif name == "rdr2_plan_satchel_live":
+        from satchel_plan import attach_live_context
+        return attach_live_context(arguments["result"], arguments["satchel"], bridge.get_full_status())
+
     elif name == "rdr2_create_bookmark":
         from personal_planning import create_bookmark
         if arguments.get("confirm") is not True:

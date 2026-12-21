@@ -55,10 +55,14 @@ def build_server(*, local: bool, port: int, live_http: bool = False, http_screen
         satchel: Literal["tonics", "ingredients", "kit", "provisions", "materials", "valuables"],
         chapter: StrictInt,
         confirmed_counts: dict[str, StrictInt] | None = None,
+        include_live_context: StrictBool = False,
     ) -> str:
-        """Compare a regular Pearson satchel recipe with counts verified by the player."""
+        """Compare Pearson satchel materials; optionally report distinct live observations, never substitute counts."""
         from satchel_plan import plan
-        return _text(plan(satchel, chapter, confirmed_counts))
+        result = plan(satchel, chapter, confirmed_counts)
+        if include_live_context is True and result["state"] == "caller_declared_only":
+            return call("rdr2_plan_satchel_live", satchel=satchel, result=result)
+        return _text(result)
 
     call_lock = threading.Lock()
     diagnostics_registered = not local and live_http and http_diagnostics
@@ -196,12 +200,12 @@ def register_history_summary(server: FastMCP):
 def register_planning(server: FastMCP, call, *, permit_bookmarks: bool):
     @server.tool(structured_output=False)
     def rdr2_plan_activity(
-        category: Literal["town", "landmark", "trapper", "fence", "hunting_area"],
-        chapter: int | None = None, radius_m: float = 5000, limit: int = 3,
+        category: Literal["town", "landmark", "trapper", "fence", "hunting_area", "camp", "gunsmith"],
+        chapter: int | None = None, radius_m: float = 5000, limit: int = 3, query: str = "",
     ) -> str:
-        """Advisory nearby static references only. No routes, guaranteed destinations or spawns."""
+        """Advisory nearby static references, optionally exact name or alias. No routes, guaranteed destinations or spawns."""
         return call("rdr2_plan_activity", category=category, chapter=chapter,
-                    radius_m=radius_m, limit=limit)
+                    radius_m=radius_m, limit=limit, query=query)
 
     if permit_bookmarks and os.environ.get("RDR2_ENABLE_BOOKMARKS") == "1":
         @server.tool(structured_output=False)
