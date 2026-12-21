@@ -33,6 +33,7 @@
 #include "horse_cargo.h"
 #include "satchel_count.h"
 #include "waypoint_wire.h"
+#include "weapon_ammo.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -1217,6 +1218,8 @@ static void TickTelemetryOnce() {
             }
             const UINT64 effect_ped = static_cast<UINT64>(playerPed);
             const auto drunk = ReadModeBool(0x50F124E6EF188B22ULL, &effect_ped);
+            // FIRE::IS_ENTITY_ON_FIRE(Entity); a single selected status, not an effect enumeration.
+            const auto on_fire = ReadModeBool(0x1BD7C371CE257C3EULL, &effect_ped);
 
             uint32_t state_hash = call_zone_at_coords(px, py, pz, 0);
             bool town_zone_read = false;
@@ -1242,9 +1245,11 @@ static void TickTelemetryOnce() {
             const char* horse_source = horse_selection.source;
             const int has_horse = mount > 0;
             float hx = 0.0f, hy = 0.0f, hz = 0.0f, h_dist = 0.0f;
-            int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0, h_bonding = 0;
+            int h_health = 0, h_max_health = 0, h_health_core = 0, h_stamina_core = 0;
             uint32_t h_model = 0;
             char horse_stamina[32] = "null";
+            char horse_bonding_rank[32] = "null";
+            char horse_bonding_points[32] = "null";
             const char* horse_breed = "null";
             const char* horse_coat = "null";
             if (has_horse) {
@@ -1255,7 +1260,17 @@ static void TickTelemetryOnce() {
                 h_max_health = call_int_2(0x15D757606D170C3CULL, (UINT64)mount, 0);
                 h_health_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 0);
                 h_stamina_core = call_int_2(0x36731AC041289BB1ULL, (UINT64)mount, 1);
-                h_bonding = call_int_2(0xA4C8E23E29040DE0ULL, (UINT64)mount, 7);         // PA_BONDING = 7
+                // Read documented attribute index 7 (PA_BONDING) on the selected ped.
+                fn_nativeInit(0xA4C8E23E29040DE0ULL); // GET_ATTRIBUTE_RANK
+                fn_nativePush64(static_cast<UINT64>(mount));
+                fn_nativePush64(7);
+                const auto rank = horse_identity::nonnegative_attribute(fn_nativeCall(), 4);
+                if (rank) snprintf(horse_bonding_rank, sizeof(horse_bonding_rank), "%u", *rank);
+                fn_nativeInit(0x219DA04BAA9CB065ULL); // GET_ATTRIBUTE_POINTS
+                fn_nativePush64(static_cast<UINT64>(mount));
+                fn_nativePush64(7);
+                const auto points = horse_identity::nonnegative_attribute(fn_nativeCall());
+                if (points) snprintf(horse_bonding_points, sizeof(horse_bonding_points), "%u", *points);
                 h_model = call_u32_1(0xDA76A9F39210D365ULL, (UINT64)mount);              // GET_ENTITY_MODEL
                 fn_nativeInit(0x22F2A386D43048A9ULL); // _GET_PED_STAMINA_NORMALIZED
                 fn_nativePush64(static_cast<UINT64>(mount));
@@ -1296,7 +1311,21 @@ static void TickTelemetryOnce() {
                 call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
             char degradation_json[32] = "null";
             char barrels_json[64] = "null";
+            char ammo_subtypes_json[256] = "null";
             if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
+                fn_nativeInit(0x7FEAD38B326B9F74ULL); // GET_PED_AMMO_TYPE_FROM_WEAPON
+                fn_nativePush64((UINT64)playerPed);
+                fn_nativePush64((UINT64)cur_weapon_hash);
+                const UINT64* ammo_type_raw = fn_nativeCall();
+                const uint32_t reported_type = ammo_type_raw ? (uint32_t)ammo_type_raw[0] : 0;
+                weapon_ammo::build(ammo_subtypes_json, sizeof(ammo_subtypes_json),
+                    reported_type, [playerPed](uint32_t type) {
+                        fn_nativeInit(0x39D22031557946C1ULL); // GET_PED_AMMO_BY_TYPE
+                        fn_nativePush64((UINT64)playerPed);
+                        fn_nativePush64((UINT64)type);
+                        const UINT64* count = fn_nativeCall();
+                        return count ? (int32_t)(uint32_t)count[0] : -1;
+                    });
                 // Read the object from the same attachment point as the observed weapon.
                 const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
                 if (object > 0 && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)object) == 1) {
@@ -1469,6 +1498,7 @@ static void TickTelemetryOnce() {
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
                 "    \"active_weapon_degradation\": %s,\n"
                 "    \"active_weapon_barrels\": %s,\n"
+                "    \"active_weapon_ammo_subtypes\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
                 "    \"ammo_pools\": %s,\n"
@@ -1490,7 +1520,8 @@ static void TickTelemetryOnce() {
                 "    \"max_health\": %d,\n"
                 "    \"health_core\": %d,\n"
                 "    \"stamina_core\": %d,\n"
-                "    \"bonding_rank\": %d,\n"
+                "    \"bonding_rank\": %s,\n"
+                "    \"bonding_points_raw\": %s,\n"
                 "    \"cargo\": %s\n"
                 "  },\n"
                 "  \"world\": {\n"
@@ -1499,6 +1530,7 @@ static void TickTelemetryOnce() {
                 "    \"temperature_c\": %.1f,\n"
                 "    \"weather_transition\": %s,\n"
                 "    \"player_drunk\": %s,\n"
+                "    \"player_on_fire\": %s,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
                 "    \"town_hash\": \"0x%08X\",\n"
                 "    \"town_zone_read\": %s,\n"
@@ -1517,7 +1549,7 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank, honor_json,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
+                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json, ammo_subtypes_json,
                 inv_id,
                 weapons_json, ammo_pools_json,
                 arrows_json,
@@ -1530,12 +1562,13 @@ static void TickTelemetryOnce() {
                 h_dist,
                 h_health, h_max_health,
                 h_health_core, h_stamina_core,
-                h_bonding, horse_cargo_json,
+                horse_bonding_rank, horse_bonding_points, horse_cargo_json,
                 mission_flag == NativeBool::Yes ? "true" : mission_flag == NativeBool::No ? "false" : "null",
                 hours, minutes,
                 temp_c,
                 weather_json,
                 drunk == NativeBool::Yes ? "true" : drunk == NativeBool::No ? "false" : "null",
+                on_fire == NativeBool::Yes ? "true" : on_fire == NativeBool::No ? "false" : "null",
                 state_hash, town_hash, town_zone_read ? "true" : "false", district_hash,
                 wp_active ? "true" : "false",
                 wpx, wpy,

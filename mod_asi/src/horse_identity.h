@@ -19,6 +19,16 @@ Selection select(bool riding, Ridden ridden, Active active, Owned owned, Last la
     if (l > 0 && valid(l)) return {l, "last_ridden"};
     return {0, "unavailable"};
 }
+// Native int results use the low 32 bits; negative sentinels and missing
+// pointers are unavailable, not a zero attribute value.
+template<class Word>
+std::optional<std::uint32_t> nonnegative_attribute(const Word* raw,
+                                                   std::uint32_t max = 0x7FFFFFFFu) {
+    if (!raw) return std::nullopt;
+    const auto value = static_cast<std::uint32_t>(raw[0]);
+    if (value > max || value > 0x7FFFFFFFu) return std::nullopt;
+    return value;
+}
 template<class Word>
 std::optional<float> normalized_stamina(const Word* raw) {
     if (!raw) return std::nullopt;

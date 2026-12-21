@@ -51,6 +51,10 @@ class LocationsTests(unittest.TestCase):
         self.assertFalse(rows[0]["gps_ready"])
         self.assertEqual(nearest_locations(0, 0, category="hunting_area"), [])
         self.assertTrue(nearest_locations(0, 0, category="hunting_area", chapter=2))
+        self.assertEqual(nearest_locations(0, 0, category="hunting_area", query="beaver"), [])
+        results = nearest_locations(0, 0, category="hunting_area", chapter=2, query=" BEAVER ")
+        self.assertEqual([item["name"] for item in results], ["Lake Owanjila"])
+        self.assertEqual(nearest_locations(0, 0, category="hunting_area", chapter=2, query="bea"), [])
         for args in ({"limit": 21}, {"limit": True}, {"radius_m": -1}, {"chapter": 9}):
             with self.assertRaises(ValueError):
                 nearest_locations(0, 0, **args)
