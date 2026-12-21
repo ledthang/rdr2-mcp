@@ -69,7 +69,7 @@ def validate_dataset(data):
 
 
 def nearest_locations(x, y, *, category="all", radius_m=20000, limit=5,
-                      chapter=None, allow_spoilers=False, dataset=None):
+                      chapter=None, allow_spoilers=False, dataset=None, query=""):
     """Return bounded XY straight-line candidate distances, never road distance."""
     if not all(finite_number(v) for v in (x, y, radius_m)) or radius_m < 0:
         raise ValueError("invalid game coordinates or radius")
@@ -80,6 +80,9 @@ def nearest_locations(x, y, *, category="all", radius_m=20000, limit=5,
     if not isinstance(category, str) or len(category) > 100:
         raise ValueError("invalid category")
     category = category.strip().lower()
+    if not isinstance(query, str) or len(query) > 100:
+        raise ValueError("invalid location query")
+    query = query.strip().casefold()
     data = read_dataset() if dataset is None else validate_dataset(dataset)
     results = []
     for item in data["locations"]:
@@ -91,6 +94,10 @@ def nearest_locations(x, y, *, category="all", radius_m=20000, limit=5,
                 continue
             if item["spoiler_sensitive"] and (minimum is None or chapter is None):
                 continue
+        # Exact name/ID/alias matches only; never reveal filtered records.
+        if query and query not in {value.casefold() for value in
+                                    (item["id"], item["name"], *item["aliases"])}:
+            continue
         coords = item["coordinates"]
         if coords is None:
             continue
