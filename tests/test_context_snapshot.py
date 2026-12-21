@@ -51,6 +51,20 @@ class ContextTests(unittest.TestCase):
             sample["telemetry_health"].update(changes)
             self.assertEqual(build_context(sample)["source"], "unavailable")
 
+    def test_story_progress_is_partial_and_never_infers_chapter(self):
+        sample = status()
+        sample["telemetry"]["story_progress"] = {
+            "state": "partial", "required_missions_completed_raw": 0,
+            "total_completion_percent_raw": 12.0, "chapter": None,
+            "source": "story_pause_menu_stats",
+        }
+        result = build_context(sample)
+        self.assertEqual(result["capabilities"]["story_progress"], "partial")
+        self.assertEqual(result["sections"]["story_progress"]["data"]["required_missions_completed_raw"], 0)
+        self.assertIsNone(result["sections"]["story_progress"]["data"]["chapter"])
+        sample["telemetry"]["story_progress"] = None
+        self.assertEqual(build_context(sample)["capabilities"]["story_progress"], "unavailable")
+
     def test_legacy_asi_and_empty_catalog(self):
         sample = status()
         del sample["telemetry_health"]["asi_api_version"]

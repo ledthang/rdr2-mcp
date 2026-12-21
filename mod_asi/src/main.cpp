@@ -25,6 +25,7 @@
 #include "nearby_animals.h"
 #include "game_build.h"
 #include "honor_stat.h"
+#include "story_progress.h"
 #include "story_mode.h"
 #include "horse_identity.h"
 #include "story_cache.h"
@@ -92,6 +93,7 @@ static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
 static bool g_honor_stat_enabled = false;
 static bool g_camp_ledger_enabled = false;
+static bool g_story_progress_enabled = false;
 static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
@@ -993,6 +995,28 @@ static void ReadHonorStatJson(char* output, size_t capacity) {
     else snprintf(output, capacity, "null");
 }
 
+static void ReadStoryProgressJson(char* output, size_t capacity) {
+    const bool allow_build = game_build::matches_1_0_1491_50(
+        g_game_file_version_known ? g_game_file_version : nullptr);
+    const auto read_int = [](const auto* stat_id, auto* value) {
+        fn_nativeInit(0x767FBC2AC802EF3EULL); // STAT_ID_GET_INT
+        fn_nativePush64(reinterpret_cast<UINT64>(stat_id));
+        fn_nativePush64(reinterpret_cast<UINT64>(value));
+        const auto* raw = fn_nativeCall();
+        return raw && checked_bool(static_cast<unsigned int>(raw[0])) == NativeBool::Yes;
+    };
+    const auto read_float = [](const auto* stat_id, auto* value) {
+        fn_nativeInit(0xD7AE6C9C9C6AC54DULL); // STAT_ID_GET_FLOAT
+        fn_nativePush64(reinterpret_cast<UINT64>(stat_id));
+        fn_nativePush64(reinterpret_cast<UINT64>(value));
+        const auto* raw = fn_nativeCall();
+        return raw && checked_bool(static_cast<unsigned int>(raw[0])) == NativeBool::Yes;
+    };
+    const auto result = story_progress::observe(g_story_progress_enabled, allow_build, read_int, read_float);
+    if (!story_progress::format(output, capacity, result))
+        snprintf(output, capacity, "null");
+}
+
 static void PublishDiagnosticSnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
@@ -1428,6 +1452,8 @@ static void TickTelemetryOnce() {
             }
 
             if (inv_id <= 0) snprintf(trinkets_json, sizeof(trinkets_json), "null");
+            char story_progress_json[256];
+            ReadStoryProgressJson(story_progress_json, sizeof(story_progress_json));
             payload_written = snprintf(local_buf, sizeof(local_buf),
                 "{\n"
                 "  \"bridge_active\": true,\n"
@@ -1491,6 +1517,7 @@ static void TickTelemetryOnce() {
                 "  },\n"
                 "  \"challenges\": %s,\n"
                 "  \"camp_upgrades\": %s,\n"
+                "  \"story_progress\": %s,\n"
                 "  \"trinkets\": %s\n"
                 "}",
                 px, py, pz,
@@ -1524,6 +1551,7 @@ static void TickTelemetryOnce() {
                 wpx, wpy,
                 challenges_json,
                 camp_upgrades_json,
+                story_progress_json,
                 trinkets_json
             );
             if (payload_written > 0 && static_cast<size_t>(payload_written) < sizeof(local_buf)) {
@@ -1639,7 +1667,11 @@ static void ScriptMain() {
     char honor_flag[2]{};
     g_honor_stat_enabled = GetEnvironmentVariableA("RDR2_ENABLE_HONOR_STAT", honor_flag,
         sizeof(honor_flag)) == 1 && honor_flag[0] == '1';
-    if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled) ResolveGameFileVersion();
+    char story_progress_flag[2]{};
+    g_story_progress_enabled = GetEnvironmentVariableA("RDR2_ENABLE_STORY_PROGRESS", story_progress_flag,
+        sizeof(story_progress_flag)) == 1 && story_progress_flag[0] == '1';
+    if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled || g_story_progress_enabled)
+        ResolveGameFileVersion();
     char nearby_flag[2]{};
     g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
         sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
