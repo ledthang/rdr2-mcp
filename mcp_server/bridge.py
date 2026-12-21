@@ -72,7 +72,10 @@ class RDR2Bridge:
             if isinstance(active_wep, str) and active_wep in WEAPON_HASH_FALLBACK:
                 player["active_weapon"] = WEAPON_HASH_FALLBACK[active_wep]
         if isinstance(world, dict):
+            from weather import describe_weather, describe_status_effects
             world.update(resolve_world_zones(world))
+            world["weather"] = describe_weather(world.get("weather_transition"))
+            world["status_effects"] = describe_status_effects(world)
             coords = player.get("coords") if isinstance(player, dict) else None
             if isinstance(coords, dict) and "x" in coords and "y" in coords:
                 world["nearest_landmark"] = _nearest_landmark(coords["x"], coords["y"])
