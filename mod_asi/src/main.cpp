@@ -25,6 +25,7 @@
 #include "nearby_animals.h"
 #include "compendium_progress.h"
 #include "game_build.h"
+#include "state_bounty.h"
 #include "honor_stat.h"
 #include "story_progress.h"
 #include "story_mode.h"
@@ -94,6 +95,7 @@ static std::atomic<bool> g_diagnostics_enabled{false};
 static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
 static bool g_honor_stat_enabled = false;
+static bool g_state_bounty_enabled = false;
 static bool g_camp_ledger_enabled = false;
 static bool g_compendium_progress_enabled = false;
 static bool g_story_progress_enabled = false;
@@ -1032,6 +1034,16 @@ static void ReadStoryProgressJson(char* output, size_t capacity) {
         snprintf(output, capacity, "null");
 }
 
+// Story/sample identity gates are applied by TickTelemetryOnce before and after this read.
+static void ReadStateBountyJson(char* output, size_t capacity) {
+    const auto read = [](int scalar) -> std::optional<std::uint32_t> {
+        const auto* slot = fn_getGlobalPtr ? fn_getGlobalPtr(scalar) : nullptr;
+        return slot ? std::optional<std::uint32_t>{static_cast<std::uint32_t>(*slot)} : std::nullopt;
+    };
+    state_bounty::build(output, capacity, g_state_bounty_enabled,
+        g_game_file_version_known ? g_game_file_version : nullptr, read);
+}
+
 static void PublishDiagnosticSnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
@@ -1215,6 +1227,8 @@ static void TickTelemetryOnce() {
 
             int cash_cents = call_int_0(0x0C02DABFA3B98176ULL);                          // _MONEY_GET_CASH_BALANCE
             int bounty_cents = call_int_1(0x54310AAB97B92816ULL, (UINT64)playerId);      // LAW::GET_BOUNTY
+            char state_bounty_json[384];
+            ReadStateBountyJson(state_bounty_json, sizeof(state_bounty_json));
             int wanted_level = call_int_1(0xABC532F9098BFD9DULL, (UINT64)playerId);      // GET_PLAYER_WANTED_LEVEL
 
             const auto mission_flag = ReadModeBool(0xB15CD1CF58771DE1ULL); // MISC::GET_MISSION_FLAG
@@ -1519,6 +1533,7 @@ static void TickTelemetryOnce() {
                 "    \"cash_cents\": %d,\n"
                 "    \"cash_dollars\": %.2f,\n"
                 "    \"bounty_raw\": %d,\n"
+                "    \"bounty_by_state\": %s,\n"
                 "    \"wanted_level\": %d,\n"
                 "    \"active_weapon\": \"%s\",\n"
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
@@ -1575,7 +1590,7 @@ static void TickTelemetryOnce() {
                 health_core, stamina_core, dead_eye_core,
                 health_rank, stamina_rank, dead_eye_rank, honor_json,
                 cash_cents, (double)cash_cents / 100.0,
-                bounty_cents, wanted_level,
+                bounty_cents, state_bounty_json, wanted_level,
                 cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json, ammo_subtypes_json,
                 inv_id,
                 weapons_json, ammo_pools_json,
@@ -1726,8 +1741,11 @@ static void ScriptMain() {
     char story_progress_flag[2]{};
     g_story_progress_enabled = GetEnvironmentVariableA("RDR2_ENABLE_STORY_PROGRESS", story_progress_flag,
         sizeof(story_progress_flag)) == 1 && story_progress_flag[0] == '1';
+    char state_bounty_flag[2]{};
+    g_state_bounty_enabled = GetEnvironmentVariableA("RDR2_ENABLE_STATE_BOUNTY", state_bounty_flag,
+        sizeof(state_bounty_flag)) == 1 && state_bounty_flag[0] == '1';
     if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled ||
-        g_compendium_progress_enabled || g_story_progress_enabled) ResolveGameFileVersion();
+        g_compendium_progress_enabled || g_story_progress_enabled || g_state_bounty_enabled) ResolveGameFileVersion();
     char nearby_flag[2]{};
     g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
         sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
