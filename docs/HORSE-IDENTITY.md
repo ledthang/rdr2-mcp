@@ -19,3 +19,32 @@ prefix matches. To reproduce, obtain that exact Peds.json and run
 `python scripts/import_horse_catalog.py Peds.json --output mcp_server/data/horses.v1.json`.
 Live debt: compare one added coat and an unlisted model; verify no name
 invention, check sprint/refill, dismount and switch horses.
+
+## Raw bonding observations
+
+The selected live ped's own attribute index 7 is sampled via the two fixed,
+read-only NativeDB calls `GET_ATTRIBUTE_RANK(Ped, int)` (0xA4C8E23E29040DE0)
+and `GET_ATTRIBUTE_POINTS(Ped, int)` (0x219DA04BAA9CB065).
+The [NativeDB entries and PA_BONDING enum](https://github.com/alloc8or/rdr3-nativedb-data/blob/df1faf3c35d7f3104cf86175cdbb8a92fa1643ab/natives.json)
+give the int signatures and index. The [trainer's read-only horse sampling reference](https://github.com/jonas-lundahl/rdr2-trainer/blob/b6ccd9b49dafe975fca0eb191e9dede1d2459116/src/mods/horse/horse.cpp)
+corroborates the points getter on a live Story Mode horse. No code or global
+layout is imported from that unlicensed repository, and none of its setters
+are used.
+
+`bonding_rank` is now nullable (valid raw rank 0–4); `bonding_points_raw` is
+a nullable nonnegative signed-int native observation. A missing horse, null
+native result, negative value or out-of-range rank is not fabricated as zero.
+Points do not imply a UI percentage or points-to-next-level and may differ
+for a different selected ped. The default Story Mode checks still apply.
+
+Custom name stays null: NativeDB's generic character-name override getter
+is not documented as a stable horse-name getter, and the named trainer does
+not provide such a read. Do not dereference an unverified native string
+pointer or read saved horse records. Horse breed/coat beyond the approved
+catalog remains unsupported.
+
+Live debt (#59): compare rank and points within one chosen horse's sample
+before/after feeding or grooming, compare a rank transition, then switch
+mounts and verify observations follow the selection. Test a session without
+a selected spawned mount, and confirm both bonding fields are null. Raw
+points need not equal a UI percentage.
