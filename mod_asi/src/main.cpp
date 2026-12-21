@@ -23,6 +23,7 @@
 #include "diagnostics.h"
 #include "snapshot_store.h"
 #include "nearby_animals.h"
+#include "compendium_progress.h"
 #include "game_build.h"
 #include "honor_stat.h"
 #include "story_mode.h"
@@ -92,6 +93,7 @@ static unsigned g_game_file_version[4]{};
 static bool g_game_file_version_known = false;
 static bool g_honor_stat_enabled = false;
 static bool g_camp_ledger_enabled = false;
+static bool g_compendium_progress_enabled = false;
 static story_cache::DiagnosticCadence g_diagnostic_cache; // ScriptMain fiber only
 static unsigned long long g_story_generation = 0; // ScriptMain fiber only
 
@@ -993,6 +995,18 @@ static void ReadHonorStatJson(char* output, size_t capacity) {
     else snprintf(output, capacity, "null");
 }
 
+static void ReadCompendiumProgressJson(char* output, size_t capacity) {
+    const bool exact_build = game_build::matches_1_0_1491_50(
+        g_game_file_version_known ? g_game_file_version : nullptr);
+    const auto sample = compendium_progress::sample(g_compendium_progress_enabled, exact_build,
+        [](UINT64 hash, const char* key) {
+            fn_nativeInit(hash);
+            fn_nativePush64(joaat(key));
+            return compendium_progress::observed_count(fn_nativeCall());
+        }, [] { return static_cast<std::uint64_t>(GetTickCount64()); });
+    compendium_progress::serialize(sample, output, capacity);
+}
+
 static void PublishDiagnosticSnapshot(const char* payload) {
     const auto stamp = CaptureFileTime();
     g_diagnostic_snapshots.publish(payload, (stamp - 116444736000000000ULL) / 10000, g_story_generation);
@@ -1417,10 +1431,13 @@ static void TickTelemetryOnce() {
             snprintf(inv_json + ipos, sizeof(inv_json) - ipos, "}");
 
             // Challenges, Camp Upgrades & Trinkets (refreshed every ~1s = 5 ticks)
+            static char compendium_progress_json[768] = "";
             static char challenges_json[8192] = "{}";
             static char camp_upgrades_json[1024] = "{\"available\":false}";
             static char trinkets_json[2048] = "{\"owned\":{},\"ingredients\":{}}";
             if (g_story_sections.needs_refresh(identity, inv_id)) {
+                if (g_compendium_progress_enabled)
+                    ReadCompendiumProgressJson(compendium_progress_json, sizeof(compendium_progress_json));
                 BuildChallengesJson(challenges_json, sizeof(challenges_json));
                 BuildCampUpgradesJson(camp_upgrades_json, sizeof(camp_upgrades_json));
                 if (inv_id > 0) BuildTrinketsJson(inv_id, trinkets_json, sizeof(trinkets_json));
@@ -1528,6 +1545,9 @@ static void TickTelemetryOnce() {
             );
             if (payload_written > 0 && static_cast<size_t>(payload_written) < sizeof(local_buf)) {
                 nearby::append_sample(local_buf, sizeof(local_buf), static_cast<size_t>(payload_written), nearby_json);
+                if (g_compendium_progress_enabled)
+                    compendium_progress::append_sample(local_buf, sizeof(local_buf), strlen(local_buf),
+                        compendium_progress_json);
             }
     }
 
@@ -1639,7 +1659,11 @@ static void ScriptMain() {
     char honor_flag[2]{};
     g_honor_stat_enabled = GetEnvironmentVariableA("RDR2_ENABLE_HONOR_STAT", honor_flag,
         sizeof(honor_flag)) == 1 && honor_flag[0] == '1';
-    if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled) ResolveGameFileVersion();
+    char compendium_flag[2]{};
+    g_compendium_progress_enabled = GetEnvironmentVariableA("RDR2_ENABLE_COMPENDIUM_PROGRESS", compendium_flag,
+        sizeof(compendium_flag)) == 1 && compendium_flag[0] == '1';
+    if (g_diagnostics_enabled || g_camp_ledger_enabled || g_honor_stat_enabled ||
+        g_compendium_progress_enabled) ResolveGameFileVersion();
     char nearby_flag[2]{};
     g_nearby_enabled = GetEnvironmentVariableA("RDR2_ENABLE_NEARBY_ANIMALS", nearby_flag,
         sizeof(nearby_flag)) == 1 && nearby_flag[0] == '1';
