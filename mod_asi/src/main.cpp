@@ -1204,6 +1204,8 @@ static void TickTelemetryOnce() {
             }
             const UINT64 effect_ped = static_cast<UINT64>(playerPed);
             const auto drunk = ReadModeBool(0x50F124E6EF188B22ULL, &effect_ped);
+            // FIRE::IS_ENTITY_ON_FIRE(Entity); a single selected status, not an effect enumeration.
+            const auto on_fire = ReadModeBool(0x1BD7C371CE257C3EULL, &effect_ped);
 
             uint32_t state_hash = call_zone_at_coords(px, py, pz, 0);
             bool town_zone_read = false;
@@ -1511,6 +1513,7 @@ static void TickTelemetryOnce() {
                 "    \"temperature_c\": %.1f,\n"
                 "    \"weather_transition\": %s,\n"
                 "    \"player_drunk\": %s,\n"
+                "    \"player_on_fire\": %s,\n"
                 "    \"state_hash\": \"0x%08X\",\n"
                 "    \"town_hash\": \"0x%08X\",\n"
                 "    \"town_zone_read\": %s,\n"
@@ -1548,6 +1551,7 @@ static void TickTelemetryOnce() {
                 temp_c,
                 weather_json,
                 drunk == NativeBool::Yes ? "true" : drunk == NativeBool::No ? "false" : "null",
+                on_fire == NativeBool::Yes ? "true" : on_fire == NativeBool::No ? "false" : "null",
                 state_hash, town_hash, town_zone_read ? "true" : "false", district_hash,
                 wp_active ? "true" : "false",
                 wpx, wpy,
