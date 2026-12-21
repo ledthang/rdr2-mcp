@@ -32,6 +32,7 @@
 #include "horse_cargo.h"
 #include "satchel_count.h"
 #include "waypoint_wire.h"
+#include "weapon_ammo.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -1294,7 +1295,21 @@ static void TickTelemetryOnce() {
                 call_int_5(0x3A87E44BB9A01D54ULL, (UINT64)playerPed, (UINT64)&cur_weapon_hash, 1, 0, 0) == 1;
             char degradation_json[32] = "null";
             char barrels_json[64] = "null";
+            char ammo_subtypes_json[256] = "null";
             if (weapon_observed && cur_weapon_hash && cur_weapon_hash != 0xA2719263U) {
+                fn_nativeInit(0x7FEAD38B326B9F74ULL); // GET_PED_AMMO_TYPE_FROM_WEAPON
+                fn_nativePush64((UINT64)playerPed);
+                fn_nativePush64((UINT64)cur_weapon_hash);
+                const UINT64* ammo_type_raw = fn_nativeCall();
+                const uint32_t reported_type = ammo_type_raw ? (uint32_t)ammo_type_raw[0] : 0;
+                weapon_ammo::build(ammo_subtypes_json, sizeof(ammo_subtypes_json),
+                    reported_type, [playerPed](uint32_t type) {
+                        fn_nativeInit(0x39D22031557946C1ULL); // GET_PED_AMMO_BY_TYPE
+                        fn_nativePush64((UINT64)playerPed);
+                        fn_nativePush64((UINT64)type);
+                        const UINT64* count = fn_nativeCall();
+                        return count ? (int32_t)(uint32_t)count[0] : -1;
+                    });
                 // Read the object from the same attachment point as the observed weapon.
                 const int object = call_int_2(0x3B390A939AF0B5FCULL, (UINT64)playerPed, 0);
                 if (object > 0 && call_int_1(0xD42BD6EB2E0F1677ULL, (UINT64)object) == 1) {
@@ -1464,6 +1479,7 @@ static void TickTelemetryOnce() {
                 "    \"active_weapon_hash\": \"0x%08X\",\n"
                 "    \"active_weapon_degradation\": %s,\n"
                 "    \"active_weapon_barrels\": %s,\n"
+                "    \"active_weapon_ammo_subtypes\": %s,\n"
                 "    \"inventory_id\": %d,\n"
                 "    \"owned_weapons\": %s,\n"
                 "    \"ammo_pools\": %s,\n"
@@ -1513,7 +1529,7 @@ static void TickTelemetryOnce() {
                 health_rank, stamina_rank, dead_eye_rank, honor_json,
                 cash_cents, (double)cash_cents / 100.0,
                 bounty_cents, wanted_level,
-                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json,
+                cur_wep_buf, cur_weapon_hash, degradation_json, barrels_json, ammo_subtypes_json,
                 inv_id,
                 weapons_json, ammo_pools_json,
                 arrows_json,
