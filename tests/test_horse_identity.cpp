@@ -20,5 +20,14 @@ int main() {
     if (normalized_stamina<std::uint64_t>(nullptr) || normalized_stamina(&over) ||
         normalized_stamina(&nan) || normalized_stamina(&zero) != 0.0f ||
         normalized_stamina(&half) != 0.5f) return 5;
+    const std::uint64_t negative = 0xFFFFFFFFFFFFFFFFULL, rank4 = 4, rank5 = 5,
+        points = 1234, sign_bit = 0x80000000u, low_word = 0x1234567800000000ULL;
+    if (nonnegative_attribute<std::uint64_t>(nullptr) ||
+        nonnegative_attribute(&negative) || nonnegative_attribute(&sign_bit) ||
+        nonnegative_attribute(&rank5, 4) ||
+        nonnegative_attribute(&zero, 4) != 0u ||
+        nonnegative_attribute(&rank4, 4) != 4u ||
+        nonnegative_attribute(&points) != 1234u ||
+        nonnegative_attribute(&low_word) != 0u) return 6;
     return 0;
 }

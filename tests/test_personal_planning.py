@@ -29,6 +29,20 @@ class PlanningTests(unittest.TestCase):
         self.assertNotIn("coordinates", result["candidates"][0])
         self.assertEqual(plan_activity(status(), category="town", radius_m=float("inf"))["state"], "invalid_options")
 
+    def test_shop_and_camp_queries_remain_advisory_and_chapter_safe(self):
+        result = plan_activity(status(), category="gunsmith", query="Rhodes Gunsmith")
+        self.assertEqual(result["state"], "advisory_only")
+        candidate = result["candidates"][0]
+        self.assertEqual(candidate["dataset_id"], "legacy-v1")
+        self.assertEqual(candidate["coordinate_state"], "legacy_unverified")
+        self.assertIsNone(candidate["uncertainty_m"])
+        self.assertFalse(candidate["gps_ready"])
+        self.assertNotIn("coordinates", candidate)
+        self.assertEqual(plan_activity(status(), category="camp")["state"], "no_reference_in_range")
+        self.assertEqual(plan_activity(status(), category="camp", chapter=2)["state"], "advisory_only")
+        self.assertEqual(plan_activity(status(), category="hunting_area", query="panther")["state"], "no_reference_in_range")
+        self.assertEqual(plan_activity(status(), category="hunting_area", chapter=2, query="PANTHER")["state"], "advisory_only")
+
     def test_bookmark_requires_confirmation_and_is_not_persisted(self):
         self.assertEqual(create_bookmark(status(), label="My Spot")["state"], "confirmation_required")
         self.assertEqual(create_bookmark(status(), label="bad\nname", confirm=True)["state"], "invalid_label")
